@@ -56,7 +56,9 @@ python3 -m unittest discover -s tests -v
 bash -n scripts/rollout.sh
 ```
 
-**Verified locally:** 28 tests passed (real loopback HTTP for the application and direct candidate probe, manifest structure, and positive/negative Deployment, Pod and EndpointSlice evidence fixtures). Bash syntax and YAML parsing passed. The API evidence tests use synthetic fixtures to check validation logic, not observations from a real cluster. Docker, kind and kubectl were unavailable in the authoring environment, so container and cluster acceptance has not yet been executed. The GitHub Actions workflow is manually triggered; no hosted CI success is claimed.
+**Verified locally:** 28 tests passed (real loopback HTTP for the application and direct candidate probe, manifest structure, and positive/negative Deployment, Pod and EndpointSlice evidence fixtures). Bash syntax and YAML parsing passed. The API evidence tests use synthetic fixtures to check validation logic, not observations from a real cluster. The GitHub Actions workflow is manually triggered; no hosted CI success is claimed.
+
+**Verified in a real local kind cluster (2026-12-27):** all four acceptance phases passed, including the direct v3 HTTP 503 and EndpointSlice exclusion checks. The runner exited 0; the disposable cluster, lab image tags and kubeconfig were removed. See the [sanitized local run evidence](evidence/2026-12-27-kind-run.md) for precise versions, observations, and limitations.
 
 ## Design decisions
 
