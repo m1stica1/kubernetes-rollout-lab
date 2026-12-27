@@ -53,6 +53,10 @@ if n rollout status deployment/demo --timeout=90s; then
 fi
 n get deployment demo -o json | python3 scripts/check_state.py "$image:v3"
 n get pods,replicasets -l app=rollout-demo -o wide
+n get pods -l app=rollout-demo -o json > "$tmp/pods.json"
+n get endpointslices -l kubernetes.io/service-name=demo -o json > "$tmp/slices.json"
+candidate_ip=$(python3 scripts/check_candidate.py "$tmp/pods.json" "$tmp/slices.json" "$image:v3" "$image:v2" 2)
+n exec -i pod/client -- python - "$candidate_ip" < scripts/probe_candidate.py
 probe v2
 # Kubernetes reports failure; it does not revert the Deployment automatically.
 n rollout undo deployment/demo

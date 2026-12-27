@@ -26,10 +26,10 @@ The Service selects only the demo application's pods, not the probe client. Kube
 | --- | --- | --- |
 | 1 | Deploy v1 (two replicas) | Rollout completes, 12/12 Service requests return v1 |
 | 2 | Change image to v2 | Rollout completes, 12/12 responses return v2 |
-| 3 | Change image to unhealthy v3 | Readiness returns 503; rollout fails with `ProgressDeadlineExceeded`; two replicas remain available and 12/12 Service requests return v2 |
+| 3 | Change image to unhealthy v3 | Rollout stalls with `ProgressDeadlineExceeded`; the v3 pod is Running but unready; direct v3 Pod /healthz returns HTTP 503 with the v3 unhealthy payload; v3 is excluded from ready EndpointSlice endpoints and at least two distinct v2 endpoints are ready; 12/12 Service requests return v2 |
 | 4 | Run `kubectl rollout undo` | Desired image restored to v2 and 12/12 Service requests return v2 |
 
-This is a finite local acceptance test, not a proof of production zero downtime. No load balancer, port exposure, Kubernetes cloud account or paid services are required.
+This is a finite local acceptance test, not a proof of production zero downtime. The failure gate checks the Pod and EndpointSlice state plus a direct HTTP response so that a stalled rollout caused by a missing image or unrelated scheduling failure does not count as readiness evidence. No load balancer, port exposure, Kubernetes cloud account or paid services are required.
 
 ## Run the lab
 
@@ -56,7 +56,7 @@ python3 -m unittest discover -s tests -v
 bash -n scripts/rollout.sh
 ```
 
-**Verified locally:** 11 tests passed (real loopback HTTP for v1/v2/v3 and unknown path, manifest structure, and failure-evidence validation). Bash syntax check passed. The failure-evidence tests use fixtures to check validation logic, not a real cluster. Docker, kind and kubectl were unavailable in the authoring environment, so container and cluster acceptance has not yet been executed. The GitHub Actions workflow is manually triggered; no hosted CI success is claimed.
+**Verified locally:** 28 tests passed (real loopback HTTP for the application and direct candidate probe, manifest structure, and positive/negative Deployment, Pod and EndpointSlice evidence fixtures). Bash syntax and YAML parsing passed. The API evidence tests use synthetic fixtures to check validation logic, not observations from a real cluster. Docker, kind and kubectl were unavailable in the authoring environment, so container and cluster acceptance has not yet been executed. The GitHub Actions workflow is manually triggered; no hosted CI success is claimed.
 
 ## Design decisions
 
@@ -69,7 +69,7 @@ bash -n scripts/rollout.sh
 
 - `app.py`, `releases/`, `Dockerfile` — versioned HTTP service builds.
 - `manifests/` — disposable cluster, Deployment, Service, test client.
-- `scripts/` — orchestration, real Service probes, failure-evidence checks.
+- `scripts/` — orchestration, real Service and direct candidate Pod probes, Deployment/Pod/EndpointSlice failure-evidence checks.
 - `tests/` — HTTP contract and static configuration tests.
 - `.github/workflows/checks.yml` — manually triggered unit and manifest checks (not cluster CI).
 
