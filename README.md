@@ -1,80 +1,113 @@
 # Kubernetes Rollout Lab
 
-**Deployment lifecycle · HTTP readiness · Service routing · explicit rollback**
+[![GitHub Actions on main](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/checks.yml)
 
-A small, AI-assisted DevOps learning lab demonstrating how a rolling update can keep a previously healthy release available when a candidate fails readiness. It builds on the HTTP health contract from [DevOps Release Lab](https://github.com/m1stica1/devops-release-lab), but here each release has its own locally built container image and a Kubernetes Deployment controls promotion.
+What happens when a new Pod starts but fails its readiness probe? This AI-assisted learning lab rolls out three releases in a local kind cluster. An in-cluster client compares the failing Pod’s health response with the version clients receive through the Service.
+
+[Architecture](#architecture) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
 
 ## Architecture
 
+<a name="design-decisions"></a>
+
 ```mermaid
 flowchart LR
-    C[In-cluster test client] --> S[ClusterIP Service]
-    S --> A[Ready v2 pod]
-    S --> B[Ready v2 pod]
-    D[Deployment controller] --> A
+    C["In-cluster test client"] -->|GET /version| S["ClusterIP Service"]
+    S --> A["Ready v2 Pod"]
+    S --> B["Ready v2 Pod"]
+    C -.->|Direct GET /healthz| X["Unready v3 Pod · HTTP 503"]
+    R["Rollout script"] -->|Explicit rollback| D["Deployment"]
+    D --> A
     D --> B
-    D --> X[Candidate v3: HTTP 503]
-    X -. readiness fails: excluded from ready endpoints .-> S
-    D --> R[Explicit kubectl rollout undo]
+    D --> X
 ```
 
-The Service selects only the demo application's pods, not the probe client. Kubernetes normally routes Service traffic to ready endpoints; a stalled Deployment reports failure rather than automatically rolling back. The script tests the Service itself from inside the cluster instead of port-forwarding to one pod.
+<a name="repository-map"></a>
 
-## Acceptance scenario
+The [workload manifest](manifests/workload.yaml) gives the Deployment two replicas, `maxUnavailable: 0` and `maxSurge: 1`. Kubernetes can start a third Pod while both v2 replicas continue serving. The Service selector excludes the test client.
 
-| Step | Action | Expected evidence |
-| --- | --- | --- |
-| 1 | Deploy v1 (two replicas) | Rollout completes, 12/12 Service requests return v1 |
-| 2 | Change image to v2 | Rollout completes, 12/12 responses return v2 |
-| 3 | Change image to unhealthy v3 | Rollout stalls with `ProgressDeadlineExceeded`; the v3 pod is Running but unready; direct v3 Pod /healthz returns HTTP 503 with the v3 unhealthy payload; v3 is excluded from ready EndpointSlice endpoints and at least two distinct v2 endpoints are ready; 12/12 Service requests return v2 |
-| 4 | Run `kubectl rollout undo` | Desired image restored to v2 and 12/12 Service requests return v2 |
+- **Readiness.** Each [image](Dockerfile) contains a [release manifest](releases/). The [HTTP service](app.py) follows the health contract from [DevOps Release Lab](https://github.com/m1stica1/devops-release-lab). Version v3 deliberately returns HTTP 503 on `/healthz`. There is no liveness probe to restart it.
+- **Routing.** The client [requests `/version` through the ClusterIP Service](scripts/check_service.py) and [checks v3 directly](scripts/probe_candidate.py) by Pod IP. These paths answer different questions about availability and candidate health.
+- **Rollback.** Kubernetes reports the stalled rollout after a 45-second progress deadline. The [runner](scripts/rollout.sh) checks [Deployment status](scripts/check_state.py) and [Pod and EndpointSlice data](scripts/check_candidate.py) before explicitly running `kubectl rollout undo`. The Deployment controller does not initiate the rollback.
 
-This is a finite local acceptance test, not a proof of production zero downtime. The failure gate checks the Pod and EndpointSlice state plus a direct HTTP response so that a stalled rollout caused by a missing image or unrelated scheduling failure does not count as readiness evidence. No load balancer, port exposure, Kubernetes cloud account or paid services are required.
+## Quick start
 
-## Run the lab
+<a name="run-the-lab"></a>
 
-Requirements: Bash (Linux/WSL), Python 3.12, Docker with Linux containers, [kind](https://kind.sigs.k8s.io/docs/user/quick-start/) and [kubectl](https://kubernetes.io/docs/tasks/tools/). Docker and the Kubernetes node image may require internet access on first use. Check your Docker context before running; use a local daemon, not a remote production context.
+Use Bash on Linux or WSL, Python 3.12, Docker with Linux containers, [kind](https://kind.sigs.k8s.io/docs/user/quick-start/) and [kubectl](https://kubernetes.io/docs/tasks/tools/). The first run may need internet access to pull images.
+
+Clone the repository and confirm that Docker points to a local development daemon. Do not use a production or remote Docker context.
 
 ```bash
-# Verify your local Docker daemon and tools before creating anything.
+git clone https://github.com/m1stica1/kubernetes-rollout-lab.git
+cd kubernetes-rollout-lab
 docker context show
 docker version
 kind version
 kubectl version --client
+```
 
-# Execute the isolated drill (typically takes several minutes).
+Allow several minutes for the drill.
+
+```bash
 bash scripts/rollout.sh
 ```
 
-The script creates a randomly named disposable kind cluster, generates a separate kubeconfig, explicitly scopes every kubectl call to that cluster, and uses unique local image tags. The Kubernetes API binds to loopback; the app is exposed only as a ClusterIP Service. It deletes its own cluster and tags on exit. To inspect the drill afterward, run `KEEP_CLUSTER=1 bash scripts/rollout.sh` and follow the printed cleanup instructions; retained Docker tags can be removed with `docker image rm <cluster-name>:v1 <cluster-name>:v2 <cluster-name>:v3`. Do not run this lab against any production daemon. If Interrupted or cleanup fails, delete only the exact printed lab cluster name after checking it belongs to this run.
+The runner creates a uniquely named [single-node cluster](manifests/kind.yaml), uses a dedicated kubeconfig and loads three locally built images. The API binds to loopback. The app is accessible inside the cluster through a ClusterIP Service. No cloud account or external load balancer is required.
 
-## Verify without Kubernetes
+The v3 progress-deadline error is expected. Look for the final `PASS` line and exit code `0`. By default the runner removes its cluster, image tags and temporary kubeconfig at exit.
+
+### Inspect a retained cluster
+
+Run `KEEP_CLUSTER=1 bash scripts/rollout.sh` to keep the resources. Use the printed cluster name and kubeconfig for inspection. After checking that the name belongs to your run, follow the printed cleanup instructions to remove the cluster and temporary directory. Replace `<cluster-name>` in the following command with that same name to remove the retained image tags.
+
+```bash
+docker image rm "<cluster-name>:v1" "<cluster-name>:v2" "<cluster-name>:v3"
+```
+
+If cleanup was interrupted, check `kind get clusters` before using `kind delete cluster --name "<cluster-name>"` for that run only.
+
+### Verify without Kubernetes
+
+In a Python virtual environment, run the same checks as the [manual workflow](.github/workflows/checks.yml).
 
 ```bash
 python3 -m pip install -r requirements-test.txt
-python3 -m unittest discover -s tests -v
 bash -n scripts/rollout.sh
+python3 -m unittest discover -s tests -v
 ```
 
-**Verified locally:** 28 tests passed (real loopback HTTP for the application and direct candidate probe, manifest structure, and positive/negative Deployment, Pod and EndpointSlice evidence fixtures). Bash syntax and YAML parsing passed. The API evidence tests use synthetic fixtures to check validation logic, not observations from a real cluster. The GitHub Actions workflow is manually triggered; no hosted CI success is claimed.
+## Verified results
 
-**Verified in a real local kind cluster (2026-12-27):** all four acceptance phases passed, including the direct v3 HTTP 503 and EndpointSlice exclusion checks. The runner exited 0; the disposable cluster, lab image tags and kubeconfig were removed. See the [sanitized local run evidence](evidence/2026-12-27-kind-run.md) for precise versions, observations, and limitations.
+### GitHub Actions
 
-## Design decisions
+[Run #1](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52820647594) was requested on 2026-12-30 UTC at [`36273ac`](https://github.com/m1stica1/kubernetes-rollout-lab/commit/36273acfa8eef96488018652464befccf2568b30). [Workflow](.github/workflows/checks.yml)
 
-- Separate image builds use a baked-in release manifest; v3 intentionally returns HTTP 503. These are local tags, not signed or digest-pinned supply-chain releases.
-- Rolling update with `maxUnavailable: 0`, `maxSurge: 1` allows a candidate to be tested before reducing available replicas. Readiness is distinct from liveness: intentional failure must not join the Service; no liveness restart is configured.
-- `progressDeadlineSeconds` exposes rollout failure. The operator explicitly chooses rollback; a stalled rollout does not automatically undo itself.
-- Non-root containers, no automatically mounted service account tokens, read-only root filesystem, dropped capabilities, and resource requests/limits keep the example constrained.
+The [Ubuntu job](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52820647594/job/163505272747) checks Bash syntax and runs the Python 3.12 test suite. Follow the run link for its status. This workflow runs on manual dispatch only. The kind cluster and the four rollout phases run separately on a local Docker host.
 
-## Repository map
+### Local checks without a cluster
 
-- `app.py`, `releases/`, `Dockerfile` — versioned HTTP service builds.
-- `manifests/` — disposable cluster, Deployment, Service, test client.
-- `scripts/` — orchestration, real Service and direct candidate Pod probes, Deployment/Pod/EndpointSlice failure-evidence checks.
-- `tests/` — HTTP contract and static configuration tests.
-- `.github/workflows/checks.yml` — manually triggered unit and manifest checks (not cluster CI).
+All **28 tests passed** locally on 2026-12-30 with Python 3.12.16 and PyYAML 6.0.3, including YAML parsing and [HTTP and manifest checks](tests/test_lab.py). The [candidate tests](tests/test_candidate.py) exercise real loopback HTTP. Synthetic Kubernetes API responses cover valid and invalid Deployment, Pod and EndpointSlice evidence. The Bash syntax check also passed.
 
-Further reading: [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment) · [Readiness probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) · [kind quick start](https://kind.sigs.k8s.io/docs/user/quick-start/).
+<a name="acceptance-scenario"></a>
 
-This is an AI-assisted learning project, not a production client deployment or a claim of professional Kubernetes experience.
+### Local kind cluster
+
+All four phases passed on **2026-12-27**. The [run log](evidence/2026-12-27-kind-run.md) records the source revision, tool versions, Windows Git Bash workaround, API observations and cleanup. The runner exited with code `0`.
+
+| Phase | Observed state | Service responses |
+| --- | --- | --- |
+| Deploy v1 | Both replicas became ready. | **12/12** returned v1 |
+| Update to v2 | The rollout completed. | **12/12** returned v2 |
+| Introduce unhealthy v3 | The Deployment reported `ProgressDeadlineExceeded`. The running v3 Pod returned **HTTP 503** on `/healthz`. Only the two v2 Pods had ready endpoints. | **12/12** returned v2 |
+| Roll back to v2 | `kubectl rollout undo` restored the desired image to v2. | **12/12** returned v2 |
+
+The runner required the exact v3 response `{"version":"v3","status":"unhealthy"}` and checked that v3 was absent from the ready EndpointSlice endpoints. A missing image or scheduling failure alone could not pass this test.
+
+## Scope and limitations
+
+- Each phase samples 12 responses after the rollout completes or stalls. The samples cannot establish uninterrupted service throughout a rollout or guarantee production availability.
+- The lab uses local image tags without signatures or digest pinning. Both containers run as non-root with read-only root filesystems, dropped capabilities, explicit resource limits and automatic service account token mounting disabled.
+- This is a learning project. In a declarative deployment, reconcile the rollback with the desired state in source control.
+
+[Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment) · [Readiness probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) · [kind quick start](https://kind.sigs.k8s.io/docs/user/quick-start/)
