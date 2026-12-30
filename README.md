@@ -79,15 +79,17 @@ python3 -m unittest discover -s tests -v
 
 ## Verified results
 
+<a name="local-checks-without-a-cluster"></a>
+
+### Local verification on 2026-12-30
+
+All **28 tests** passed on Windows with Python 3.12.16 and PyYAML 6.0.3. `bash -n scripts/rollout.sh` also passed. The [HTTP and manifest tests](tests/test_lab.py) check the application and its YAML configuration. The [candidate tests](tests/test_candidate.py) exercise loopback HTTP. Synthetic API responses cover Deployment, Pod and EndpointSlice checks.
+
 ### GitHub Actions
 
-[Run #1](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52820647594) was requested on 2026-12-30 UTC at [`36273ac`](https://github.com/m1stica1/kubernetes-rollout-lab/commit/36273acfa8eef96488018652464befccf2568b30). [Workflow](.github/workflows/checks.yml)
+[Run #2 · status and logs](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52822327067) · [`97c12fc`](https://github.com/m1stica1/kubernetes-rollout-lab/commit/97c12fca51f2fd3822cbfb1ede2817c3d5c9cd31) · 2026-12-30 UTC · [Workflow](.github/workflows/checks.yml)
 
-The [Ubuntu job](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52820647594/job/163505272747) checks Bash syntax and runs the Python 3.12 test suite. Follow the run link for its status. This workflow runs on manual dispatch only. The kind cluster and the four rollout phases run separately on a local Docker host.
-
-### Local checks without a cluster
-
-All **28 tests passed** locally on 2026-12-30 with Python 3.12.16 and PyYAML 6.0.3, including YAML parsing and [HTTP and manifest checks](tests/test_lab.py). The [candidate tests](tests/test_candidate.py) exercise real loopback HTTP. Synthetic Kubernetes API responses cover valid and invalid Deployment, Pod and EndpointSlice evidence. The Bash syntax check also passed.
+The [Ubuntu job](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52822327067/job/163510932746) runs only on manual dispatch. It checks the shell script syntax and runs the Python 3.12 tests. The four rollout phases below require a local kind cluster.
 
 <a name="acceptance-scenario"></a>
 
