@@ -4,13 +4,23 @@ import json
 from pathlib import Path
 import threading
 import unittest
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import patch
 
 from app import make_server
 from scripts import continuous_load as load
 
 
 class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
+    def test_clients_wait_for_shared_start_before_measuring(self):
+        ready = StringIO()
+        control = StringIO("startup\nv1\n")
+        load.await_start(control, ready)
+        self.assertEqual(ready.getvalue(), "ready\n")
+        self.assertEqual(control.readline(), "v1\n")
+        for invalid in ("", "stop\n", "v2\n"):
+            with self.assertRaises(RuntimeError):
+                load.await_start(StringIO(invalid), StringIO())
+
     def test_control_stream_keeps_current_phase_until_input(self):
         source = StringIO("rollback\nstop\n")
         with patch.object(load.select, "select", return_value=([], [], [])):
@@ -42,8 +52,8 @@ class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(records[-1], {"event": "end", "count": 35})
 
     def test_rate_and_capacity_for_one_second_of_pending_connections(self):
-        self.assertEqual(load.RPS, 2000)
-        self.assertEqual(len(set(load.CLIENTS)), 4)
+        self.assertEqual(load.RPS, 5000)
+        self.assertEqual(len(set(load.CLIENTS)), 10)
         self.assertEqual(load.CLIENT_RPS, 500)
         self.assertEqual(load.PERIOD_NS, 2_000_000)
         self.assertGreater(load.MAX_IN_FLIGHT, load.CLIENT_RPS)
@@ -60,19 +70,19 @@ class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(load.next_deadline(0, 75_000_000), 25_000_000)
 
     async def test_real_http_responses(self):
-        connect = asyncio.open_connection
+        loop = asyncio.get_running_loop()
+        connect = loop.sock_connect
         for version, expected in (("v1", (200, "v1", "ok")), ("v3", (503, "v3", "http"))):
             manifest = Path(__file__).resolve().parents[1] / "releases" / f"{version}.json"
             with make_server("127.0.0.1", 0, manifest) as server:
                 worker = threading.Thread(target=server.serve_forever, daemon=True)
                 worker.start()
                 try:
-                    async def local(host, port, **kwargs):
-                        self.assertEqual((host, port), ("127.0.0.1", 8080))
-                        self.assertEqual(kwargs.pop("local_addr"), ("0.0.0.0", 4096))
-                        return await connect(host, server.server_port, **kwargs)
+                    async def local(sock, address):
+                        self.assertEqual(address, ("127.0.0.1", 8080))
+                        return await connect(sock, ("127.0.0.1", server.server_port))
 
-                    with patch.object(load.asyncio, "open_connection", side_effect=local):
+                    with patch.object(loop, "sock_connect", side_effect=local), patch.object(load, "source_port", return_value=0):
                         self.assertEqual(await load.request("127.0.0.1", 0), expected)
                 finally:
                     await asyncio.to_thread(server.shutdown)
@@ -93,16 +103,17 @@ class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result[2], outcome)
 
     async def exchange(self, reply):
-        reader = asyncio.StreamReader()
-        reader.feed_data(reply)
-        reader.feed_eof()
-        writer = Mock(drain=AsyncMock())
-        with patch.object(load.asyncio, "open_connection", return_value=(reader, writer)) as connect:
+        loop = asyncio.get_running_loop()
+        with patch.object(load.socket, "socket") as factory, \
+                patch.object(loop, "sock_connect") as connect, \
+                patch.object(loop, "sock_sendall") as send, \
+                patch.object(loop, "sock_recv", side_effect=[reply[:6], reply[6:], b""]):
+            sock = factory.return_value.__enter__.return_value
             result = await load.request("127.0.0.1", 11)
-            connect.assert_awaited_once_with("127.0.0.1", 8080, limit=16384,
-                                             local_addr=("0.0.0.0", 4107))
-            writer.write.assert_called_once_with(load.REQUEST)
-            writer.close.assert_called_once()
+            sock.bind.assert_called_once_with(("0.0.0.0", 4107))
+            connect.assert_awaited_once_with(sock, ("127.0.0.1", 8080))
+            send.assert_awaited_once_with(sock, load.REQUEST)
+            factory.return_value.__exit__.assert_called_once()
             return result
 
     async def test_broken_http_frames_never_count_as_success(self):
@@ -111,11 +122,13 @@ class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
             b"HTTP/1.0 200 OK\r\nContent-Length: 5000\r\n\r\n",
             b"HTTP/1.0 200 OK\r\nContent-Length: 10\r\n\r\nshort",
             b"HTTP/1.0 200 OK\r\nContent-Length: 1\r\n\r\nextra",
+            b"HTTP/1.0 200 OK\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n",
         ):
             self.assertNotEqual((await self.exchange(reply))[2], "ok")
 
     async def test_timeout_and_refused_connections_remain_visible(self):
         for error, outcome in ((TimeoutError, "timeout"), (ConnectionRefusedError, "transport")):
-            with patch.object(load.asyncio, "open_connection", side_effect=error) as connect:
+            with patch.object(asyncio.get_running_loop(), "sock_connect", side_effect=error) as connect, \
+                    patch.object(load, "source_port", return_value=0):
                 self.assertEqual(await load.request("127.0.0.1", 0), (0, "unknown", outcome))
                 connect.assert_awaited_once()

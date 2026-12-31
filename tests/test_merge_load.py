@@ -25,7 +25,7 @@ def client_stream(name, origin):
 
 class MergeTests(unittest.TestCase):
     def setUp(self):
-        self.streams = {name: client_stream(name, 100_000 + i * 500)
+        self.streams = {name: client_stream(name, 100_000 + i * 200)
                         for i, name in enumerate(CLIENTS)}
         self.a = self.streams["client"]
         self.b = self.streams["client-b"]
@@ -35,22 +35,22 @@ class MergeTests(unittest.TestCase):
         records = merge(self.streams)
         report = analyze(records)
         self.assertEqual(report["status"], "passed")
-        self.assertEqual(report["valid"], 640)
-        self.assertEqual(report["target_rps"], 2000)
-        self.assertEqual(report["actual_rps"], round(640 / 0.3215, 2))
-        self.assertEqual(report["phases"]["rollback"]["actual_rps"], 2000)
-        self.assertEqual(report["phases"]["promote"]["versions"], {"v1": 40, "v2": 40})
+        self.assertEqual(report["valid"], 1600)
+        self.assertEqual(report["target_rps"], 5000)
+        self.assertEqual(report["actual_rps"], round(1600 / 0.3218, 2))
+        self.assertEqual(report["phases"]["rollback"]["actual_rps"], 5000)
+        self.assertEqual(report["phases"]["promote"]["versions"], {"v1": 100, "v2": 100})
         self.assertEqual([r["us"] for r in records if r["event"] == "request"],
-                         list(range(0, 320_000, 500)))
-        self.assertEqual((records[-3]["client"], records[-3]["client_seq"]), ("client-d", 159))
+                         list(range(0, 320_000, 200)))
+        self.assertEqual((records[-3]["client"], records[-3]["client_seq"]), ("client-j", 159))
 
     def test_tied_starts_belong_to_the_new_phase(self):
         for rows in self.streams.values():
             rows[0]["origin_us"] = 100_000
         report = analyze(merge(self.streams))
         self.assertEqual(report["status"], "passed")
-        self.assertEqual(report["actual_rps"], 2000)
-        self.assertEqual(report["phases"]["v2"]["valid"], 80)
+        self.assertEqual(report["actual_rps"], 5000)
+        self.assertEqual(report["phases"]["v2"]["valid"], 200)
 
     def test_one_global_baseline_keeps_second_clients_timeout(self):
         self.b[1].update(http=0, version="unknown", outcome="timeout", elapsed_us=1_000_000)
@@ -66,22 +66,24 @@ class MergeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Expected client"):
             merge({**self.streams, "unexpected": self.a})
         with self.assertRaisesRegex(ValueError, "identity"):
-            merge({**self.streams, "client-d": self.a})
+            merge({**self.streams, "client-j": self.a})
 
-    def test_fourth_client_cannot_hide_a_broken_stream_or_bad_response(self):
-        rows = self.streams["client-d"]
-        with self.assertRaisesRegex(ValueError, "end marker"):
-            merge({**self.streams, "client-d": rows[:-1]})
-        req = next(r for r in rows if r.get("phase") == "rejected" and r["event"] == "request")
-        req.update(http=503, version="v3", outcome="http")
-        with self.assertRaisesRegex(ValueError, "client-d: rejected"):
-            merge(self.streams)
+    def test_no_client_can_hide_a_broken_stream_or_bad_response(self):
+        for name, rows in self.streams.items():
+            with self.subTest(client=name):
+                with self.assertRaisesRegex(ValueError, "end marker"):
+                    merge({**self.streams, name: rows[:-1]})
+                broken = [r.copy() for r in rows]
+                req = next(r for r in broken if r.get("phase") == "rejected" and r["event"] == "request")
+                req.update(http=503, version="v3", outcome="http")
+                with self.assertRaisesRegex(ValueError, f"{name}: rejected"):
+                    merge({**self.streams, name: broken})
 
     def test_slow_client_and_inconsistent_clock_are_rejected(self):
         self.b[0]["origin_us"] += 40_000
         with self.assertRaisesRegex(ValueError, "overlap"):
             merge(self.streams)
-        self.b[0]["origin_us"] = 100_500
+        self.b[0]["origin_us"] = 100_200
         for row in self.b[:-1]:
             row["us"] *= 2
         with self.assertRaisesRegex(ValueError, "rate"):

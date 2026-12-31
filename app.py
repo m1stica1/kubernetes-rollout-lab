@@ -1,14 +1,19 @@
 """Tiny read-only HTTP service with a release manifest."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from io import BytesIO
 import json
+import signal
+import socket
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore
 
 
 class LabHTTPServer(ThreadingHTTPServer):
-    request_queue_size = 512
+    request_queue_size = 1024
     worker_count = 8
 
     def __init__(self, *args, **kwargs):
@@ -16,9 +21,29 @@ class LabHTTPServer(ThreadingHTTPServer):
         self.slots = BoundedSemaphore(self.worker_count)
         super().__init__(*args, **kwargs)
 
+    def server_bind(self):
+        if hasattr(socket, "TCP_DEFER_ACCEPT"):
+            # The Linux listener can wait for data before waking up accept().
+            self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_DEFER_ACCEPT, 1)
+        super().server_bind()
+
     def process_request(self, request, client_address):
-        # Leave excess connections in the socket backlog instead of queuing
-        # unlimited work or starting a new thread for every GET.
+        # A complete request is ready to parse without a thread handoff.
+        # Fragmented headers and idle connections still use bounded workers.
+        if hasattr(socket, "MSG_DONTWAIT"):
+            try:
+                head = request.recv(4096, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+            except BlockingIOError:
+                head = b""
+            if (head.startswith(b"GET ") and head.endswith(b"\r\n\r\n")
+                    and head.count(b"\r\n\r\n") == 1):
+                request.settimeout(1)
+                raw = request.recv(len(head))
+                if raw != head:
+                    raise ConnectionError("Incomplete request")
+                request.sendall(self.render(raw, int(time.time())))
+                self.shutdown_request(request)
+                return
         self.slots.acquire()
         try:
             job = self.workers.submit(self.process_request_thread, request, client_address)
@@ -73,7 +98,25 @@ def make_server(host, port, manifest):
         def log_message(self, *_):
             pass
 
-    return LabHTTPServer((host, port), Handler)
+    class BufferedHandler(Handler):
+        def setup(self):
+            self.rfile = BytesIO(self.request)
+            self.wfile = BytesIO()
+
+        def finish(self):
+            self.response = self.wfile.getvalue()
+            super().finish()
+
+    server = LabHTTPServer((host, port), Handler)
+
+    @lru_cache(maxsize=32)
+    def render(raw, second):
+        # A release is immutable. Key the rendered response on the complete GET
+        # and current second (HTTP Date), with a separate cache for each server.
+        return BufferedHandler(raw, (host, port), server).response
+
+    server.render = render
+    return server
 
 
 def main():
@@ -82,6 +125,12 @@ def main():
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--manifest", default="release.json")
     args = parser.parse_args()
+    # As PID 1 in the Pod, explicitly handle SIGTERM after preStop has drained
+    # Service routing. The context manager waits for remaining worker requests.
+    def terminate(*_):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, terminate)
     with make_server(args.host, args.port, args.manifest) as server:
         print(f"Listening on {args.host}:{server.server_port}", flush=True)
         server.serve_forever()

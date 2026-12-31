@@ -54,6 +54,23 @@ n() { k --namespace rollout-lab "$@"; }
 k wait --for=condition=Ready nodes --all --timeout=120s
 k -n kube-system rollout status deployment/coredns --timeout=120s
 k get nodes
+# Limit the time closed flows occupy the private kind node's conntrack table.
+# Never tune the Docker host or a node in a shared network namespace.
+node="$cluster-control-plane"
+network=$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$node")
+owner=$(docker inspect -f '{{index .Config.Labels "io.x-k8s.kind.cluster"}}' "$node")
+if [[ "$owner" != "$cluster" || "$network" == host || "$network" == container:* ]]; then
+  echo "Expected a dedicated kind node network namespace" >&2
+  exit 1
+fi
+docker exec "$node" sh -ec '
+  cd /proc/sys/net/netfilter
+  echo "Node conntrack capacity $(cat nf_conntrack_max), original TIME_WAIT $(cat nf_conntrack_tcp_timeout_time_wait)s"
+  if [ "$(cat nf_conntrack_tcp_timeout_time_wait)" -gt 20 ]; then
+    echo 20 > nf_conntrack_tcp_timeout_time_wait
+  fi
+  echo "Node conntrack TIME_WAIT $(cat nf_conntrack_tcp_timeout_time_wait)s"
+'
 k version -o json | python3 -c '
 import json, sys
 versions = json.load(sys.stdin)
@@ -114,9 +131,24 @@ for client in "${clients[@]}"; do
   exec {fd}<>"$tmp/$client.in"
   phase_fds+=("$fd")
   kubectl --kubeconfig "$config" --context "kind-$cluster" --namespace rollout-lab \
-    exec -i "pod/$client" -- python -u /app/continuous_load.py <&"$fd" > "$load_dir/$client.jsonl" &
+    exec -i "pod/$client" -- python -u /app/continuous_load.py <&"$fd" > "$load_dir/$client.jsonl" 2> "$tmp/$client.log" &
   load_pids+=("$!")
 done
+# A slow exec session must not shorten that client's startup measurement.
+for index in "${!clients[@]}"; do
+  client=${clients[index]}
+  for ((i=0; i<150; i++)); do
+    if grep -Fxq ready "$tmp/$client.log"; then break; fi
+    if ! kill -0 "${load_pids[index]}" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
+  if ! grep -Fxq ready "$tmp/$client.log"; then
+    echo "$client failed to reach the startup barrier" >&2
+    cat "$tmp/$client.log" >&2
+    exit 1
+  fi
+done
+signal_phase startup
 phase startup
 k apply -f "$tmp/workload.yaml" -l rollout-stage=release
 n rollout status deployment/demo --timeout=90s
@@ -126,13 +158,14 @@ probe v1
 phase promote
 n set image deployment/demo "web=$image:v2"
 n rollout status deployment/demo --timeout=90s
-# Rollout status can precede the removal of terminating v1 Pods. Keep sending
-# traffic and record the routing transition until the Service is verified.
-phase drain
-for ((i=0; i<80; i++)); do
-  n get pods -l app=rollout-demo -o json > "$tmp/pods.json"
-  n get endpointslices -l kubernetes.io/service-name=demo -o json > "$tmp/slices.json"
-  if python3 - "$tmp/pods.json" "$tmp/slices.json" "$image:v2" <<'PY'
+# Rollout status can precede Pod deletion. Check the actual routing state after
+# both promotion and rollback, while the same clients keep sending requests.
+wait_for_v2_endpoints() {
+  local i
+  for ((i=0; i<80; i++)); do
+    n get pods -l app=rollout-demo -o json > "$tmp/pods.json"
+    n get endpointslices -l kubernetes.io/service-name=demo -o json > "$tmp/slices.json"
+    if python3 - "$tmp/pods.json" "$tmp/slices.json" "$image:v2" <<'PY'
 import json, sys
 from scripts.check_candidate import validate_promotion
 with open(sys.argv[1]) as pods, open(sys.argv[2]) as slices:
@@ -141,10 +174,14 @@ with open(sys.argv[1]) as pods, open(sys.argv[2]) as slices:
     except ValueError as exc:
         sys.exit(str(exc))
 PY
-  then break; fi
-  sleep 0.25
-done
-(( i < 80 )) || { echo "Service never converged on two ready v2 endpoints" >&2; exit 1; }
+    then return 0; fi
+    sleep 0.25
+  done
+  echo "Service never converged on two ready v2 endpoints" >&2
+  return 1
+}
+phase drain
+wait_for_v2_endpoints
 echo 'Verified v1 Pods drained and Service has two ready v2 endpoints'
 phase v2
 probe v2
@@ -164,10 +201,14 @@ n exec -i pod/client -- python - "$candidate_ip" < scripts/probe_candidate.py
 probe v2
 # Kubernetes reports failure; it does not revert the Deployment automatically.
 phase rollback
+# On the Linux CI runner the clients share the host monotonic clock. Log the
+# short command window separately from the full rollback through v3 deletion.
+stamp() { python3 -S -c 'import time; print(time.monotonic_ns() // 1000)'; }
+undo_start=$(stamp)
 n rollout undo deployment/demo
 n rollout status deployment/demo --timeout=90s
-phase restored
-probe v2
+undo_end=$(stamp)
+echo "Undo and status monotonic us $undo_start $undo_end"
 n get deployment demo -o json | python3 -c '
 import json, sys
 deployment = json.load(sys.stdin)
@@ -175,8 +216,18 @@ containers = deployment["spec"]["template"]["spec"]["containers"]
 if [c["image"] for c in containers if c["name"] == "web"] != [sys.argv[1]]:
     raise SystemExit("Rollback did not restore the expected web image")
 ' "$image:v2"
+wait_for_v2_endpoints
+echo 'Verified v3 Pod removed and Service has two ready v2 endpoints'
+phase restored
+probe v2
 phase stop
-for pid in "${load_pids[@]}"; do wait "$pid"; done
+docker exec "$node" sh -ec 'echo "Node conntrack entries after recording $(cat /proc/sys/net/netfilter/nf_conntrack_count)"'
+for index in "${!load_pids[@]}"; do
+  if ! wait "${load_pids[index]}"; then
+    cat "$tmp/${clients[index]}.log" >&2
+    exit 1
+  fi
+done
 load_pids=()
 for fd in "${phase_fds[@]}"; do exec {fd}>&-; done
 python3 scripts/merge_load.py "$load_dir"

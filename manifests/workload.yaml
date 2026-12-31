@@ -59,7 +59,8 @@ spec:
             failureThreshold: 2
           resources:
             requests:
-              cpu: 20m
+              # Give the HTTP server scheduling weight alongside ten client Pods.
+              cpu: 350m
               memory: 32Mi
             limits:
               # Keep the same web CPU limit as the 1000 requests/s baseline.

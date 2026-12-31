@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import socket
 import threading
 import unittest
 from unittest.mock import patch
@@ -36,6 +37,35 @@ class HealthContractTests(unittest.TestCase):
         with make_server('127.0.0.1', 0, ROOT / 'releases/v1.json') as server:
             self.assertEqual(server.worker_count, 8)
             self.assertGreaterEqual(server.request_queue_size, 512)
+
+    def test_rendered_get_is_scoped_to_release_request_and_second(self):
+        get = b"GET /version HTTP/1.0\r\nHost: demo\r\n\r\n"
+        for version, status in (("v1", 200), ("v2", 200), ("v3", 503)):
+            with make_server("127.0.0.1", 0, ROOT / f"releases/{version}.json") as server:
+                reply = server.render(get, 1)
+                self.assertTrue(reply.startswith(f"HTTP/1.0 {status} ".encode()))
+                self.assertEqual(json.loads(reply.split(b"\r\n\r\n")[1])["version"], version)
+                self.assertEqual(server.render(get, 1), reply)
+                server.render(get, 2)
+                self.assertTrue(server.render(get.replace(b"version", b"missing"), 2).startswith(b"HTTP/1.0 404 "))
+                self.assertEqual(server.render.cache_info().hits, 1)
+                self.assertEqual(server.render.cache_info().misses, 3)
+
+    def test_fragmented_headers_do_not_block_other_requests(self):
+        with make_server("127.0.0.1", 0, ROOT / "releases/v2.json") as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with socket.create_connection(server.server_address, timeout=3) as sock:
+                    sock.sendall(b"GET /ver")
+                    with urlopen(f"http://127.0.0.1:{server.server_port}/healthz", timeout=3) as reply:
+                        self.assertEqual(reply.status, 200)
+                    sock.sendall(b"sion HTTP/1.0\r\n\r\n")
+                    with sock.makefile("rb") as stream:
+                        self.assertEqual(json.loads(stream.read().split(b"\r\n\r\n")[1])["version"], "v2")
+            finally:
+                server.shutdown()
+                worker.join(timeout=3)
 
     def test_multiple_connections_read_one_release_per_server(self):
         release = {"version": "v2", "healthy": True}
