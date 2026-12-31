@@ -2,7 +2,7 @@ name: Publish verified results
 
 on:
   workflow_run:
-    workflows: ["Local lab checks"]
+    workflows: ["Kubernetes rollout checks"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -28,4 +28,4 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - uses: m1stica1/m1stica1/.github/actions/lab-results@bf3c470f6b81148aaa997825b23b7574a53fb20a
+      - uses: m1stica1/m1stica1/.github/actions/lab-results@9192de9f8da6fa4673b3f8690f6073533bb21951
