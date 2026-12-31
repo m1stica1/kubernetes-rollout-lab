@@ -2,14 +2,19 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: rollout-lab
+  labels:
+    rollout-stage: bootstrap
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: demo
   namespace: rollout-lab
+  labels:
+    rollout-stage: release
 spec:
   replicas: 2
+  minReadySeconds: 2
   revisionHistoryLimit: 3
   progressDeadlineSeconds: 45
   strategy:
@@ -26,6 +31,7 @@ spec:
         app: rollout-demo
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 15
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -36,6 +42,11 @@ spec:
         - name: web
           image: rollout-lab:v1
           imagePullPolicy: Never
+          # Keep serving while kube-proxy removes the terminating endpoint.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           ports:
             - containerPort: 8080
           readinessProbe:
@@ -64,6 +75,8 @@ kind: Service
 metadata:
   name: demo
   namespace: rollout-lab
+  labels:
+    rollout-stage: bootstrap
 spec:
   type: ClusterIP
   selector:
@@ -80,6 +93,7 @@ metadata:
   namespace: rollout-lab
   labels:
     app: rollout-lab-client
+    rollout-stage: bootstrap
 spec:
   automountServiceAccountToken: false
   restartPolicy: Never
@@ -87,16 +101,24 @@ spec:
     runAsNonRoot: true
     runAsUser: 10001
     runAsGroup: 10001
+    fsGroup: 10001
     seccompProfile:
       type: RuntimeDefault
+  volumes:
+    - name: control
+      emptyDir:
+        sizeLimit: 1Mi
   containers:
     - name: client
       image: rollout-lab:v1
       imagePullPolicy: Never
       command: ["python", "-c", "import time; time.sleep(3600)"]
+      volumeMounts:
+        - name: control
+          mountPath: /control
       resources:
         requests: {cpu: 10m, memory: 16Mi}
-        limits: {cpu: 100m, memory: 64Mi}
+        limits: {cpu: 250m, memory: 96Mi}
       securityContext:
         allowPrivilegeEscalation: false
         readOnlyRootFilesystem: true

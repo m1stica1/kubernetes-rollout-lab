@@ -50,22 +50,28 @@ jobs:
           CHECKSUMS
           chmod +x kind kubectl
           echo "$PWD" >> "$GITHUB_PATH"
-      - name: Deploy v1 and v2, reject v3 and roll back in kind
+      - name: Run the rollout under continuous Service traffic
         shell: bash
+        env:
+          LOAD_DIR: ${{ runner.temp }}/rollout-evidence
         run: |
           set -euo pipefail
           KEEP_CLUSTER=0 bash scripts/rollout.sh 2>&1 | tee "$RUNNER_TEMP/rollout.log"
           grep -E '^(Lab versions: |PASS: |deployment.apps/demo rolled back)' \
-            "$RUNNER_TEMP/rollout.log" > "$RUNNER_TEMP/kind-results.txt"
+            "$RUNNER_TEMP/rollout.log" > "$LOAD_DIR/kind-results.txt"
           {
             echo '### Live Kubernetes rollout'
             echo
-            sed 's/^/    /' "$RUNNER_TEMP/kind-results.txt"
+            sed 's/^/    /' "$LOAD_DIR/kind-results.txt"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Save rollout evidence
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: kind-rollout
-          path: ${{ runner.temp }}/kind-results.txt
+          path: |
+            ${{ runner.temp }}/rollout-evidence/kind-results.txt
+            ${{ runner.temp }}/rollout-evidence/load.json
+            ${{ runner.temp }}/rollout-evidence/requests.jsonl
           if-no-files-found: error
           retention-days: 14

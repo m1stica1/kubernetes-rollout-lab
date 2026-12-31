@@ -4,7 +4,7 @@
 
 What happens when a new Pod starts but fails its readiness probe? This AI-assisted learning lab rolls out three releases in a local kind cluster. An in-cluster client compares the failing Pod’s health response with the version clients receive through the Service.
 
-[Architecture](#architecture) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
+[Architecture](#architecture) · [Continuous load](#continuous-load) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
 
 ## Architecture
 
@@ -12,7 +12,7 @@ What happens when a new Pod starts but fails its readiness probe? This AI-assist
 
 ```mermaid
 flowchart LR
-    C["In-cluster test client"] -->|GET /version| S["ClusterIP Service"]
+    C["In-cluster test client"] -->|GET /version · 20 requests/s| S["ClusterIP Service"]
     S --> A["Ready v2 Pod"]
     S --> B["Ready v2 Pod"]
     C -.->|Direct GET /healthz| X["Unready v3 Pod · HTTP 503"]
@@ -29,6 +29,22 @@ The [workload manifest](manifests/workload.yaml) gives the Deployment two replic
 - **Readiness.** Each [image](Dockerfile) contains a [release manifest](releases/). The [HTTP service](app.py) follows the health contract from [DevOps Release Lab](https://github.com/m1stica1/devops-release-lab). Version v3 deliberately returns HTTP 503 on `/healthz`. There is no liveness probe to restart it.
 - **Routing.** The client [requests `/version` through the ClusterIP Service](scripts/check_service.py) and [checks v3 directly](scripts/probe_candidate.py) by Pod IP. These paths answer different questions about availability and candidate health.
 - **Rollback.** Kubernetes reports the stalled rollout after a 45-second progress deadline. The [runner](scripts/rollout.sh) checks [Deployment status](scripts/check_state.py) and [Pod and EndpointSlice data](scripts/check_candidate.py) before explicitly running `kubectl rollout undo`. The Deployment controller does not initiate the rollback.
+
+## Continuous load
+
+The [client](scripts/continuous_load.py) starts before the Deployment exists. The runner creates the namespace, Service and client first, waits for the first request attempt, then deploys v1. A single process keeps sending traffic through the Service until the final image check after rollback. It opens a new connection per request with a one-second socket timeout and no retries. The direct v3 health probe and the four sets of 12 checks are separate from this stream.
+
+| Phase | Expected Service response |
+| --- | --- |
+| Cold start | Record connection failures separately until the first valid v1. Any HTTP error fails the trial. |
+| Initial deployment and v1 baseline | HTTP 200, healthy v1 |
+| Rolling update | Healthy v1 or v2 while the replicas change |
+| Stable v2 and failed v3 | Healthy v2 only, including the wait for the progress deadline |
+| Undo and recovery | Healthy v2 throughout rollback and after the image check |
+
+The runner signals each transition through a small client-only volume and waits for acknowledgement before changing the Deployment. All request starts and phase boundaries use the same monotonic clock. New replicas must stay ready for two seconds. A five-second `preStop` delay lets terminating Pods finish serving while routing updates propagate.
+
+The [analyzer](scripts/analyze_load.py) fails the job on any invalid response from the first valid v1 onward, an unexpected HTTP response during startup, missing requests or phases, a start gap above 250 ms, or an average rate below 19 requests/s (95% of the 20 requests/s target). A healthy response requires HTTP 200 and the exact expected JSON. The report includes the initial cold attempts, per-phase counts, response versions, p95 latency and maximum start gap.
 
 ## Quick start
 
@@ -56,6 +72,12 @@ bash scripts/rollout.sh
 The runner creates a uniquely named [single-node cluster](manifests/kind.yaml), uses a dedicated kubeconfig and loads three locally built images. The API binds to loopback. The app is accessible inside the cluster through a ClusterIP Service. No cloud account or external load balancer is required.
 
 The v3 progress-deadline error is expected. Look for the final `PASS` line and exit code `0`. By default the runner removes its cluster, image tags and temporary kubeconfig at exit.
+
+The runner saves a summary and the request stream in `artifacts/<cluster-name>/`. To choose a new output directory, set `LOAD_DIR` before running the script. Recheck a downloaded artifact from the repository root with the following command.
+
+```bash
+python3 scripts/analyze_load.py requests.jsonl replay.json
+```
 
 ### Inspect a retained cluster
 
@@ -92,7 +114,7 @@ The [Kubernetes rollout workflow](.github/workflows/checks.yml) runs on pushes t
 1. `unit-and-manifest` checks Bash syntax, HTTP behavior, manifests and Kubernetes API fixtures.
 2. `kind-rollout` creates a single-node Kubernetes cluster on a fresh Ubuntu runner. It runs [the same script as the local lab](scripts/rollout.sh), checks the four phases and verifies cleanup. The expected v3 progress deadline only passes if the API confirms the stall, the unready Pod returns the expected 503 payload and the Service still serves v2.
 
-The job summary and the `kind-rollout` artifact record versions, Service samples, readiness, rollback and cleanup. The artifact expires after 14 days. Only successful push and manual runs on `main` [update these results](.github/workflows/publish-results.yml).
+The job summary shows the results by phase. The `kind-rollout` artifact includes `requests.jsonl` (individual attempts and phase boundaries), `load.json` (analysis) and `kind-results.txt` (rollout checks). GitHub retains it for 14 days. Only successful push and manual runs on `main` [update these results](.github/workflows/publish-results.yml).
 
 <!-- ci:results:start -->
 
@@ -125,7 +147,7 @@ The runner required the exact v3 response `{"version":"v3","status":"unhealthy"}
 
 ## Scope and limitations
 
-- Each phase samples 12 responses after the rollout completes or stalls. The samples cannot establish uninterrupted service throughout a rollout or guarantee production availability.
+- The test measures one client and one ClusterIP Service on a single-node kind cluster. An outage between requests could go undetected. The four 12-request checks remain independent assertions at specific points in the rollout.
 - CI verifies the kind and kubectl binaries by SHA-256 and pins the Kubernetes node image by digest. The lab builds the application images locally with unique tags. Both containers run as non-root with read-only root filesystems, dropped capabilities, explicit resource limits and automatic service account token mounting disabled.
 - This is a learning project. In a declarative deployment, reconcile the rollback with the desired state in source control.
 

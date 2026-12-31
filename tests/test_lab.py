@@ -63,6 +63,20 @@ class ManifestTests(unittest.TestCase):
         self.assertGreater(spec['progressDeadlineSeconds'], 0)
         self.assertEqual(spec['template']['spec']['containers'][0]['readinessProbe']['httpGet']['path'], '/healthz')
 
+    def test_bootstrap_precedes_release_and_keeps_the_client_isolated(self):
+        labels = {kind: obj["metadata"]["labels"]["rollout-stage"] for kind, obj in self.objects.items()}
+        self.assertEqual(labels, dict(Namespace="bootstrap", Pod="bootstrap",
+                                      Service="bootstrap", Deployment="release"))
+        client = self.objects["Pod"]["spec"]
+        self.assertEqual(client["containers"][0]["volumeMounts"], [{"name": "control", "mountPath": "/control"}])
+        self.assertEqual(client["volumes"], [{"name": "control", "emptyDir": {"sizeLimit": "1Mi"}}])
+        spec = self.objects["Deployment"]["spec"]
+        pod = spec["template"]["spec"]
+        delay = pod["containers"][0]["lifecycle"]["preStop"]["sleep"]["seconds"]
+        self.assertGreater(spec["minReadySeconds"], 0)
+        self.assertLess(0, delay)
+        self.assertLess(delay, pod["terminationGracePeriodSeconds"])
+
     def test_nonroot_no_service_token_and_no_external_service(self):
         for spec in (self.objects['Deployment']['spec']['template']['spec'], self.objects['Pod']['spec']):
             self.assertFalse(spec['automountServiceAccountToken'])
