@@ -39,7 +39,9 @@ Four [clients](scripts/continuous_load.py) target **2,000 requests per second** 
 
 Each Pod has its own IP and cycles through 50,000 source ports (4096–54095). At 500 requests/s per Pod, a source address and port pair repeats after 100 seconds. The clients use the range 54096–65535 for automatically allocated ports, keeping separate probes outside the load pool.
 
-The first ready replica can receive the entire load before its peer joins the Service. At 500 requests/s with a 200m CPU limit, [run #15](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52927958434) recorded 55 timeouts after v1 had already served a healthy response. At the new target each web replica can use up to 1 CPU and 96 MiB of memory. The [HTTP server](app.py) queues up to 128 pending connections.
+The first ready replica can receive the entire load before its peer joins the Service. At 500 requests/s with a 200m CPU limit, [run #15](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52927958434) recorded 55 timeouts after v1 had already served a healthy response. Each web replica now has the same 1 CPU and 96 MiB limits as the [1,000 requests/s baseline](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52930754344).
+
+The [first 2,000 requests/s trial](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52932576313) exposed timeouts across all four clients. The [HTTP server](app.py) now reuses eight worker threads, requests a backlog of 512 connections and prepares its response once from the immutable release manifest at startup. Changing the release requires a new process. Clients batch up to 32 completed log entries per write to `kubectl exec`. Requests still start independently, with individual timestamps. Phase markers and the final record flush immediately.
 
 The runner creates the namespace, Service and four client Pods first. It waits for each client to make its first attempt before deploying v1. Traffic continues through the final image check after rollback. The direct v3 health probe and the four sets of 12 checks are separate from this stream.
 

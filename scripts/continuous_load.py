@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import socket
+import sys
 import time
 
 PHASE = Path("/control/phase")
@@ -78,8 +79,18 @@ async def request(cluster_ip, seq):
             writer.close()
 
 
-def emit(**record):
-    print(json.dumps(record, separators=(",", ":")), flush=True)
+class RequestLog:
+    """Batch completed requests over kubectl exec. Never delay control markers."""
+    def __init__(self, stream):
+        self.stream = stream
+        self.lines = []
+
+    def emit(self, **record):
+        self.lines.append(json.dumps(record, separators=(",", ":")) + "\n")
+        if record["event"] != "request" or record["seq"] == 0 or len(self.lines) >= 32:
+            self.stream.write("".join(self.lines))
+            self.stream.flush()
+            self.lines.clear()
 
 
 def next_deadline(previous, now):
@@ -90,6 +101,7 @@ def next_deadline(previous, now):
 async def run():
     # The Service already exists and keeps its ClusterIP throughout the Deployment changes.
     cluster_ip = socket.gethostbyname(SERVICE)
+    emit = RequestLog(sys.stdout).emit
     pending = set()
     count = 0
     phase = "startup"

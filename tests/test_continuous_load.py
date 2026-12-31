@@ -1,4 +1,6 @@
 import asyncio
+from io import StringIO
+import json
 from pathlib import Path
 import threading
 import unittest
@@ -9,6 +11,26 @@ from scripts import continuous_load as load
 
 
 class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
+    def test_log_batches_completions_and_flushes_control_markers(self):
+        output = StringIO()
+        log = load.RequestLog(output)
+        log.emit(event="phase", phase="startup")
+        log.emit(event="request", seq=0)
+        self.assertEqual(len(output.getvalue().splitlines()), 2)
+        for i in range(1, 32):
+            log.emit(event="request", seq=i)
+        self.assertEqual(len(output.getvalue().splitlines()), 2)
+        log.emit(event="request", seq=32)
+        self.assertEqual(len(output.getvalue().splitlines()), 34)
+        log.emit(event="request", seq=33)
+        log.emit(event="phase", phase="stop")
+        self.assertEqual(len(output.getvalue().splitlines()), 36)
+        log.emit(event="request", seq=34)
+        log.emit(event="end", count=35)
+        records = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual([r["seq"] for r in records if r["event"] == "request"], list(range(35)))
+        self.assertEqual(records[-1], {"event": "end", "count": 35})
+
     def test_rate_and_capacity_for_one_second_of_pending_connections(self):
         self.assertEqual(load.RPS, 2000)
         self.assertEqual(len(set(load.CLIENTS)), 4)

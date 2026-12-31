@@ -1,13 +1,35 @@
 """Tiny read-only HTTP service with a release manifest."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import BoundedSemaphore
 
 
 class LabHTTPServer(ThreadingHTTPServer):
-    # Absorb brief scheduling stalls while a single ready replica serves the load.
-    request_queue_size = 128
+    request_queue_size = 512
+    worker_count = 8
+
+    def __init__(self, *args, **kwargs):
+        self.workers = ThreadPoolExecutor(max_workers=self.worker_count)
+        self.slots = BoundedSemaphore(self.worker_count)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        # Leave excess connections in the socket backlog instead of queuing
+        # unlimited work or starting a new thread for every GET.
+        self.slots.acquire()
+        try:
+            job = self.workers.submit(self.process_request_thread, request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+        job.add_done_callback(lambda _: self.slots.release())
+
+    def server_close(self):
+        super().server_close()
+        self.workers.shutdown()
 
 
 def load_release(path):
@@ -20,22 +42,27 @@ def load_release(path):
 
 
 def make_server(host, port, manifest):
+    # Each read-only image carries one release. A new Pod loads a new manifest.
+    try:
+        release = load_release(manifest)
+        healthy = release["healthy"]
+        status = 200 if healthy else 503
+        body = json.dumps({"version": release["version"],
+                           "status": "ok" if healthy else "unhealthy"}).encode()
+    except (OSError, ValueError):
+        status, body = 503, b'{"status":"unavailable"}'
+
     class Handler(BaseHTTPRequestHandler):
+        timeout = 1
+        wbufsize = 4096
+
         def do_GET(self):
             if self.path not in ("/", "/healthz", "/version"):
-                self.reply(404, {"error": "not found"})
+                self.reply(404, b'{"error":"not found"}')
                 return
-            try:
-                release = load_release(manifest)
-            except (OSError, ValueError):
-                self.reply(503, {"status": "unavailable"})
-                return
-            healthy = release["healthy"]
-            self.reply(200 if healthy else 503,
-                       {"version": release["version"], "status": "ok" if healthy else "unhealthy"})
+            self.reply(status, body)
 
-        def reply(self, status, payload):
-            body = json.dumps(payload).encode()
+        def reply(self, status, body):
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Cache-Control", "no-store")
