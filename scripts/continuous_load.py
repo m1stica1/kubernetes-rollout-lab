@@ -8,8 +8,10 @@ import socket
 import time
 
 PHASE = Path("/control/phase")
-RPS = 500
-PERIOD_NS = 1_000_000_000 // RPS
+CLIENTS = ("client", "client-b")
+CLIENT_RPS = 500
+RPS = CLIENT_RPS * len(CLIENTS)
+PERIOD_NS = 1_000_000_000 // CLIENT_RPS
 # A full second of attempts can be waiting for connections during cold start.
 MAX_IN_FLIGHT = 640
 MAX_SECONDS = 600
@@ -82,7 +84,7 @@ def emit(**record):
 
 def next_deadline(previous, now):
     # Correct small scheduling delays gradually. Never dump a backlog in one burst.
-    return max(previous + PERIOD_NS, now - 8 * PERIOD_NS)
+    return max(previous + PERIOD_NS, now - 50_000_000)
 
 
 async def run():
@@ -106,7 +108,9 @@ async def run():
              elapsed_us=elapsed, http=code, version=version, outcome=outcome)
 
     deadline = start
-    emit(event="phase", phase=phase, us=0, target_rps=RPS)
+    # Both Pods use the single kind node's monotonic clock.
+    emit(event="phase", phase=phase, us=0, target_rps=CLIENT_RPS,
+         client=socket.gethostname(), origin_us=start // 1000)
     async with asyncio.TaskGroup() as group:
         while time.monotonic_ns() - start < MAX_SECONDS * 1_000_000_000:
             label = PHASE.read_text().strip()
