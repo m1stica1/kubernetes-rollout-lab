@@ -1,5 +1,6 @@
 """Fixed-rate Service traffic from the in-cluster client. Stream one JSON record per attempt."""
 import asyncio
+from functools import lru_cache
 from http.client import HTTPException, parse_headers
 from io import BytesIO
 import json
@@ -23,6 +24,7 @@ SERVICE = "demo.rollout-lab.svc.cluster.local"
 REQUEST = (f"GET /version HTTP/1.0\r\nHost: {SERVICE}:8080\r\nConnection: close\r\n\r\n").encode()
 
 
+@lru_cache(maxsize=16)
 def classify(code, body):
     try:
         payload = json.loads(body)
@@ -42,40 +44,54 @@ def source_port(seq):
     return FIRST_PORT + seq % PORT_COUNT
 
 
-async def request(cluster_ip, seq):
-    """One bounded HTTP/1.0 exchange with the lab Service. Never retry or follow redirects."""
-    writer = None
+@lru_cache(maxsize=32)
+def response_size(fields):
+    headers = parse_headers(BytesIO(fields))
+    size = int(headers.get("Content-Length", "-1"))
+    if not 0 <= size <= 4096 or "Transfer-Encoding" in headers:
+        raise ValueError("Unexpected response framing")
+    return size
+
+
+def parse_response(reply):
+    head, separator, body = reply.partition(b"\r\n\r\n")
+    if not separator or len(head) > 16384:
+        return 0, "unknown", "invalid"
+    status, _, fields = head.partition(b"\r\n")
     code = 0
     try:
-        async with asyncio.timeout(1):
-            reader, writer = await asyncio.open_connection(
-                cluster_ip, 8080, local_addr=("0.0.0.0", source_port(seq)), limit=16384
-            )
-            writer.write(REQUEST)
-            await writer.drain()
-            head = await reader.readuntil(b"\r\n\r\n")
-            status, _, fields = head.partition(b"\r\n")
-            protocol, number, *_ = status.split()
-            if protocol not in (b"HTTP/1.0", b"HTTP/1.1") or len(number) != 3 or not number.isdigit():
-                raise ValueError("Malformed status line")
-            code = int(number)
-            headers = parse_headers(BytesIO(fields))
-            size = int(headers.get("Content-Length", "-1"))
-            if not 0 <= size <= 4096 or "Transfer-Encoding" in headers:
-                raise ValueError("Unexpected response framing")
-            body = await reader.readexactly(size)
-            if await reader.read(1):  # The lab server closes each HTTP/1.0 response.
-                raise ValueError("Trailing bytes")
-            return classify(code, body)
-    except TimeoutError:
-        return code, "unknown", "timeout"
-    except (OSError, asyncio.IncompleteReadError):
-        return code, "unknown", "transport"
-    except (ValueError, HTTPException, asyncio.LimitOverrunError):
+        protocol, number, *_ = status.split()
+        if protocol not in (b"HTTP/1.0", b"HTTP/1.1") or len(number) != 3 or not number.isdigit():
+            raise ValueError("Malformed status line")
+        code = int(number)
+        if len(body) != response_size(fields):
+            raise ValueError("Truncated or oversized body")
+        return classify(code, body)
+    except (ValueError, HTTPException):
         return code, "unknown", "invalid"
-    finally:
-        if writer is not None:
-            writer.close()
+
+
+async def request(cluster_ip, seq):
+    """One bounded HTTP/1.0 exchange with the lab Service. Never retry or follow redirects."""
+    loop = asyncio.get_running_loop()
+    try:
+        async with asyncio.timeout(1):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as conn:
+                conn.setblocking(False)
+                conn.bind(("0.0.0.0", source_port(seq)))
+                await loop.sock_connect(conn, (cluster_ip, 8080))
+                await loop.sock_sendall(conn, REQUEST)
+                # HTTP/1.0 Connection: close. Read to EOF, including fragmented replies.
+                reply = bytearray()
+                while chunk := await loop.sock_recv(conn, 4096):
+                    reply.extend(chunk)
+                    if len(reply) > 16384 + 4 + 4096:
+                        return 0, "unknown", "invalid"
+                return parse_response(bytes(reply))
+    except TimeoutError:
+        return 0, "unknown", "timeout"
+    except OSError:
+        return 0, "unknown", "transport"
 
 
 class RequestLog:

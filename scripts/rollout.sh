@@ -54,6 +54,23 @@ n() { k --namespace rollout-lab "$@"; }
 k wait --for=condition=Ready nodes --all --timeout=120s
 k -n kube-system rollout status deployment/coredns --timeout=120s
 k get nodes
+# Limit the time closed flows occupy the private kind node's conntrack table.
+# Never tune the Docker host or a node in a shared network namespace.
+node="$cluster-control-plane"
+network=$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$node")
+owner=$(docker inspect -f '{{index .Config.Labels "io.x-k8s.kind.cluster"}}' "$node")
+if [[ "$owner" != "$cluster" || "$network" == host || "$network" == container:* ]]; then
+  echo "Expected a dedicated kind node network namespace" >&2
+  exit 1
+fi
+docker exec "$node" sh -ec '
+  cd /proc/sys/net/netfilter
+  echo "Node conntrack capacity $(cat nf_conntrack_max), original TIME_WAIT $(cat nf_conntrack_tcp_timeout_time_wait)s"
+  if [ "$(cat nf_conntrack_tcp_timeout_time_wait)" -gt 20 ]; then
+    echo 20 > nf_conntrack_tcp_timeout_time_wait
+  fi
+  echo "Node conntrack TIME_WAIT $(cat nf_conntrack_tcp_timeout_time_wait)s"
+'
 k version -o json | python3 -c '
 import json, sys
 versions = json.load(sys.stdin)
@@ -191,6 +208,7 @@ if [c["image"] for c in containers if c["name"] == "web"] != [sys.argv[1]]:
     raise SystemExit("Rollback did not restore the expected web image")
 ' "$image:v2"
 phase stop
+docker exec "$node" sh -ec 'echo "Node conntrack entries after recording $(cat /proc/sys/net/netfilter/nf_conntrack_count)"'
 for index in "${!load_pids[@]}"; do
   if ! wait "${load_pids[index]}"; then
     cat "$tmp/${clients[index]}.log" >&2

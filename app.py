@@ -2,13 +2,14 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore
 
 
 class LabHTTPServer(ThreadingHTTPServer):
-    request_queue_size = 512
+    request_queue_size = 1024
     worker_count = 8
 
     def __init__(self, *args, **kwargs):
@@ -16,9 +17,23 @@ class LabHTTPServer(ThreadingHTTPServer):
         self.slots = BoundedSemaphore(self.worker_count)
         super().__init__(*args, **kwargs)
 
+    def server_bind(self):
+        if hasattr(socket, "TCP_DEFER_ACCEPT"):
+            # The Linux listener can wait for data before waking up accept().
+            self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_DEFER_ACCEPT, 1)
+        super().server_bind()
+
     def process_request(self, request, client_address):
-        # Leave excess connections in the socket backlog instead of queuing
-        # unlimited work or starting a new thread for every GET.
+        # A complete request is ready to parse without a thread handoff.
+        # Fragmented headers and idle connections still use bounded workers.
+        if hasattr(socket, "MSG_DONTWAIT"):
+            try:
+                head = request.recv(4096, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+            except BlockingIOError:
+                head = b""
+            if b"\r\n\r\n" in head:
+                self.process_request_thread(request, client_address)
+                return
         self.slots.acquire()
         try:
             job = self.workers.submit(self.process_request_thread, request, client_address)
