@@ -15,9 +15,16 @@ tmp=$(mktemp -d)
 config="$tmp/kubeconfig"
 export KUBECONFIG="$config"
 image="$cluster"  # unique tags avoid replacing unrelated local images
+load_dir=${LOAD_DIR:-"artifacts/$cluster"}
+load_pid=
 cleanup() {
   result=$?
   trap - EXIT
+  if [[ -n "$load_pid" ]]; then
+    signal_phase stop || true
+    kill "$load_pid" 2>/dev/null || true
+    wait "$load_pid" 2>/dev/null || true
+  fi
   if [[ ${KEEP_CLUSTER:-0} == 1 ]]; then
     printf 'Retained cluster %s; kubeconfig: %s\n' "$cluster" "$config"
     printf 'Cleanup: kind delete cluster --name %s; remove %s\n' "$cluster" "$tmp"
@@ -54,14 +61,51 @@ for version in v1 v2 v3; do
   docker build --build-arg RELEASE="$version" -t "$image:$version" .
   kind load docker-image "$image:$version" --name "$cluster"
 done
-sed "s|rollout-lab:v1|$image:v1|g" manifests/workload.yaml | k apply -f -
+sed "s|rollout-lab:v1|$image:v1|g" manifests/workload.yaml > "$tmp/workload.yaml"
+k apply -f "$tmp/workload.yaml" -l rollout-stage=bootstrap
 n wait --for=condition=Ready pod/client --timeout=90s
+existing=$(n get deployment demo --ignore-not-found -o name)
+[[ -z "$existing" ]] || { echo "Deployment started before the load client" >&2; exit 1; }
+
+# Only the phase marker is writable in the client. Traffic continues during kubectl calls.
+mkdir -p "$load_dir"
+stream="$load_dir/requests.jsonl"
+signal_phase() {
+  n exec pod/client -- sh -ec 'printf "%s" "$1" > /control/next && mv /control/next /control/phase' sh "$1"
+}
+phase() {
+  local name=$1 pattern
+  if [[ "$name" == startup ]]; then
+    pattern='"event":"request","seq":0,'
+  else
+    signal_phase "$name"
+    pattern="\"event\":\"phase\",\"phase\":\"$name\""
+  fi
+  # Confirm the client observed this boundary before changing the Deployment.
+  for ((i=0; i<150; i++)); do
+    if grep -Fq "$pattern" "$stream"; then return 0; fi
+    kill -0 "$load_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  echo "Load client did not acknowledge $name" >&2
+  return 1
+}
+signal_phase startup
+kubectl --kubeconfig "$config" --context "kind-$cluster" --namespace rollout-lab \
+  exec -i pod/client -- python -u - < scripts/continuous_load.py > "$stream" &
+load_pid=$!
+phase startup
+k apply -f "$tmp/workload.yaml" -l rollout-stage=release
 n rollout status deployment/demo --timeout=90s
 probe() { n exec -i pod/client -- python - "$1" 12 < scripts/check_service.py; }
+phase v1
 probe v1
+phase promote
 n set image deployment/demo "web=$image:v2"
 n rollout status deployment/demo --timeout=90s
+phase v2
 probe v2
+phase rejected
 n set image deployment/demo "web=$image:v3"
 # Fail only if the bad rollout unexpectedly succeeds; then verify the exact failure reason.
 if n rollout status deployment/demo --timeout=90s; then
@@ -76,8 +120,10 @@ candidate_ip=$(python3 scripts/check_candidate.py "$tmp/pods.json" "$tmp/slices.
 n exec -i pod/client -- python - "$candidate_ip" < scripts/probe_candidate.py
 probe v2
 # Kubernetes reports failure; it does not revert the Deployment automatically.
+phase rollback
 n rollout undo deployment/demo
 n rollout status deployment/demo --timeout=90s
+phase restored
 probe v2
 n get deployment demo -o json | python3 -c '
 import json, sys
@@ -86,4 +132,9 @@ containers = deployment["spec"]["template"]["spec"]["containers"]
 if [c["image"] for c in containers if c["name"] == "web"] != [sys.argv[1]]:
     raise SystemExit("Rollback did not restore the expected web image")
 ' "$image:v2"
+phase stop
+wait "$load_pid"
+load_pid=
+python3 scripts/analyze_load.py "$stream" "$load_dir/load.json"
+echo "Load evidence: $load_dir"
 echo 'PASS: healthy image rollout, failed readiness gate, Service checks, explicit rollback'

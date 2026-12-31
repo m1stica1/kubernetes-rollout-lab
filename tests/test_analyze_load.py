@@ -1,0 +1,103 @@
+from contextlib import redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from scripts.analyze_load import ALLOWED, analyze, main
+
+
+def stream():
+    records = []
+    seq = 0
+    for phase in ALLOWED:
+        records.append(dict(event="phase", phase=phase, us=seq * 50_000))
+        for _ in range(10):
+            version = "v1" if seq < 25 else "v2"
+            records.append(dict(event="request", seq=seq, phase=phase, us=seq * 50_000,
+                                elapsed_us=6_001, http=200, version=version, outcome="ok"))
+            seq += 1
+    records.append(dict(event="phase", phase="stop", us=seq * 50_000))
+    records.append(dict(event="end", count=seq))
+    records[1].update(http=0, version="unknown", outcome="timeout", elapsed_us=1_000_000)
+    return records
+
+
+class LoadTests(unittest.TestCase):
+    def test_arrival_order_and_cold_start(self):
+        rows = stream()
+        rows.insert(-1, rows.pop(1))  # The first attempt finishes last.
+        report = analyze(rows)
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual((report["cold"], report["measured"], report["errors"]), (1, 69, 0))
+        self.assertEqual(report["phases"]["promote"]["versions"], {"v1": 5, "v2": 5})
+        self.assertEqual(report["duration_ms"], 3450)
+        self.assertEqual(report["p95_ms"], 7)
+        self.assertEqual(report["max_gap_ms"], 50)
+
+    def test_failures_after_readiness_are_never_excused(self):
+        for phase in ALLOWED:
+            for change in (dict(outcome="timeout", http=0), dict(http=503), dict(outcome="invalid"),
+                           dict(version="v3")):
+                with self.subTest(phase=phase, change=change):
+                    rows = stream()
+                    row = next(r for r in rows if r.get("phase") == phase and r.get("seq", 0) > 2)
+                    row.update(change)
+                    report = analyze(rows)
+                    self.assertEqual(report["status"], "failed")
+                    self.assertEqual(report["phases"][phase]["errors"], 1)
+
+    def test_startup_cannot_hide_a_bad_server_or_a_missing_baseline(self):
+        rows = stream()
+        rows[1].update(http=503, outcome="http")
+        self.assertEqual(analyze(rows)["status"], "failed")
+        for r in rows:
+            if r.get("phase") in ("startup", "v1") and r["event"] == "request":
+                r.update(http=0, outcome="transport", version="unknown")
+        self.assertIn("No successful v1 baseline", analyze(rows)["failures"])
+
+    def test_sequence_and_phase_integrity(self):
+        for index in (0, 7, 11, -1):
+            rows = stream()
+            rows.pop(index)
+            self.assertEqual(analyze(rows)["status"], "failed")
+        rows = stream()
+        rows[4]["seq"] = 2
+        self.assertEqual(analyze(rows)["status"], "failed")
+        rows = stream()
+        rows[12]["phase"] = "startup"
+        self.assertEqual(analyze(rows)["status"], "failed")
+
+    def test_gaps_and_sustained_rate_are_independent_gates(self):
+        rows = stream()
+        rows[-2]["us"] += 200_001
+        self.assertEqual(analyze(rows)["max_gap_ms"], 251)
+        self.assertEqual(analyze(rows)["status"], "failed")
+        rows = stream()
+        for row in rows[:-1]:
+            row["us"] *= 2
+        report = analyze(rows)
+        self.assertEqual(report["max_gap_ms"], 100)
+        self.assertEqual(report["status"], "failed")
+
+    def test_cli_writes_evidence_even_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst, md = (Path(tmp) / name for name in ("traffic.jsonl", "load.json", "summary.md"))
+            src.write_text("".join(json.dumps(r) + "\n" for r in stream()), encoding="utf-8")
+            with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(md)), redirect_stdout(io.StringIO()) as out:
+                main(src, dst)
+                self.assertEqual(out.getvalue(), "PASS: continuous load 20 rps, 69/69 valid, 0 errors, "
+                                 "3450 ms, p95 7 ms, max gap 50 ms, cold 1/70\n")
+                self.assertIn("| rollback |", md.read_text(encoding="utf-8"))
+                src.write_text("truncated", encoding="utf-8")
+                with self.assertRaises(SystemExit):
+                    main(src, dst)
+                self.assertEqual(json.loads(dst.read_bytes())["status"], "failed")
+                self.assertEqual(out.getvalue().count("PASS:"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
