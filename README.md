@@ -45,6 +45,8 @@ The [server](app.py) reads its immutable release manifest at startup. On Linux i
 
 The runner limits [conntrack TIME_WAIT](https://docs.kernel.org/networking/nf_conntrack-sysctl.html) to 20 seconds inside the dedicated kind node's network namespace. At the target rate, 20 seconds represents roughly 100,000 closed connections. The job logs the original setting, table capacity and final count. The setting lasts until the temporary node is removed.
 
+[Run #29](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52954733106) returned correct responses but missed the rate threshold during promotion, endpoint drain and rollback. Each client now schedules nonblocking sockets on a single `select` loop. Time spent handling responses counts toward the next 2 ms interval. The client waits at least 1 ms between starts while recovering from delays. A stop marker prevents new starts and all outstanding requests complete or reach their original deadline before the final count is written.
+
 The runner creates the namespace, Service and ten client Pods first. It waits for all clients to resolve the Service and confirm readiness, signals a common start, then checks that each client has made its first attempt before deploying v1. Traffic continues through the final image check after rollback. The direct v3 health probe and the four sets of 12 checks are separate from this stream.
 
 | Phase | Expected Service response |
