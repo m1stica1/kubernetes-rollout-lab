@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
@@ -33,7 +34,27 @@ class HealthContractTests(unittest.TestCase):
 
     def test_server_accept_queue(self):
         with make_server('127.0.0.1', 0, ROOT / 'releases/v1.json') as server:
-            self.assertGreaterEqual(server.request_queue_size, 128)
+            self.assertEqual(server.worker_count, 8)
+            self.assertGreaterEqual(server.request_queue_size, 512)
+
+    def test_multiple_connections_read_one_release_per_server(self):
+        release = {"version": "v2", "healthy": True}
+        with patch("app.load_release", return_value=release) as read:
+            with make_server("127.0.0.1", 0, "release.json") as server:
+                worker = threading.Thread(target=server.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    for path in ("/", "/healthz", "/version") * 4:
+                        with urlopen(f"http://127.0.0.1:{server.server_port}{path}", timeout=3) as reply:
+                            self.assertEqual(json.load(reply), {"version": "v2", "status": "ok"})
+                finally:
+                    server.shutdown()
+                    worker.join(timeout=3)
+            read.assert_called_once_with("release.json")
+
+    def test_unavailable_release_fails_readiness(self):
+        with patch("app.load_release", side_effect=ValueError("Invalid manifest")):
+            self.assertEqual(self.request("v1", "/healthz"), (503, {"status": "unavailable"}))
 
     def test_v1_is_ready(self):
         self.assertEqual(self.request('v1', '/healthz'), (200, {'version': 'v1', 'status': 'ok'}))
@@ -81,8 +102,8 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(labels, dict(Namespace="bootstrap", Pod="bootstrap",
                                       Service="bootstrap", Deployment="release"))
         client = self.objects["Pod"]["spec"]
-        self.assertEqual(client["containers"][0]["volumeMounts"], [{"name": "control", "mountPath": "/control"}])
-        self.assertEqual(client["volumes"], [{"name": "control", "emptyDir": {"sizeLimit": "1Mi"}}])
+        self.assertNotIn("volumeMounts", client["containers"][0])
+        self.assertNotIn("volumes", client)
         spec = self.objects["Deployment"]["spec"]
         pod = spec["template"]["spec"]
         delay = pod["containers"][0]["lifecycle"]["preStop"]["sleep"]["seconds"]

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from scripts.analyze_load import ALLOWED, analyze
+from scripts.continuous_load import CLIENTS
 from scripts.merge_load import main, merge
 
 
@@ -24,30 +25,32 @@ def client_stream(name, origin):
 
 class MergeTests(unittest.TestCase):
     def setUp(self):
-        self.a = client_stream("client", 100_000)
-        self.b = client_stream("client-b", 101_000)
-        self.streams = {"client": self.a, "client-b": self.b}
+        self.streams = {name: client_stream(name, 100_000 + i * 500)
+                        for i, name in enumerate(CLIENTS)}
+        self.a = self.streams["client"]
+        self.b = self.streams["client-b"]
 
-    def test_merge_uses_real_offsets_and_keeps_both_tails(self):
+    def test_merge_uses_real_offsets_and_keeps_every_request(self):
         self.a.insert(-1, self.a.pop(1))
         records = merge(self.streams)
         report = analyze(records)
         self.assertEqual(report["status"], "passed")
-        self.assertEqual(report["valid"], 280)
-        self.assertEqual(report["target_rps"], 1000)
-        self.assertEqual(report["actual_rps"], round(280 / 0.281, 2))
-        self.assertEqual(report["phases"]["rollback"]["actual_rps"], 1000)
-        self.assertEqual(report["phases"]["promote"]["versions"], {"v1": 20, "v2": 20})
+        self.assertEqual(report["valid"], 640)
+        self.assertEqual(report["target_rps"], 2000)
+        self.assertEqual(report["actual_rps"], round(640 / 0.3215, 2))
+        self.assertEqual(report["phases"]["rollback"]["actual_rps"], 2000)
+        self.assertEqual(report["phases"]["promote"]["versions"], {"v1": 40, "v2": 40})
         self.assertEqual([r["us"] for r in records if r["event"] == "request"],
-                         list(range(0, 280_000, 1000)))
-        self.assertEqual((records[-3]["client"], records[-3]["client_seq"]), ("client-b", 139))
+                         list(range(0, 320_000, 500)))
+        self.assertEqual((records[-3]["client"], records[-3]["client_seq"]), ("client-d", 159))
 
     def test_tied_starts_belong_to_the_new_phase(self):
-        self.b[0]["origin_us"] = self.a[0]["origin_us"]
+        for rows in self.streams.values():
+            rows[0]["origin_us"] = 100_000
         report = analyze(merge(self.streams))
         self.assertEqual(report["status"], "passed")
-        self.assertEqual(report["actual_rps"], 1000)
-        self.assertEqual(report["phases"]["v2"]["valid"], 40)
+        self.assertEqual(report["actual_rps"], 2000)
+        self.assertEqual(report["phases"]["v2"]["valid"], 80)
 
     def test_one_global_baseline_keeps_second_clients_timeout(self):
         self.b[1].update(http=0, version="unknown", outcome="timeout", elapsed_us=1_000_000)
@@ -56,17 +59,29 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(combined["status"], "failed")
         self.assertEqual(combined["errors"], 1)
 
-    def test_incomplete_or_duplicate_clients_are_rejected(self):
-        for streams in ({"client": self.a}, {"client": self.a, "client-b": self.a},
-                        {"client": self.a, "client-b": self.b[:-1]}):
-            with self.assertRaises(ValueError):
-                merge(streams)
+    def test_missing_extra_or_duplicate_clients_are_rejected(self):
+        for name in CLIENTS:
+            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "Expected client"):
+                merge({k: v for k, v in self.streams.items() if k != name})
+        with self.assertRaisesRegex(ValueError, "Expected client"):
+            merge({**self.streams, "unexpected": self.a})
+        with self.assertRaisesRegex(ValueError, "identity"):
+            merge({**self.streams, "client-d": self.a})
+
+    def test_fourth_client_cannot_hide_a_broken_stream_or_bad_response(self):
+        rows = self.streams["client-d"]
+        with self.assertRaisesRegex(ValueError, "end marker"):
+            merge({**self.streams, "client-d": rows[:-1]})
+        req = next(r for r in rows if r.get("phase") == "rejected" and r["event"] == "request")
+        req.update(http=503, version="v3", outcome="http")
+        with self.assertRaisesRegex(ValueError, "client-d: rejected"):
+            merge(self.streams)
 
     def test_slow_client_and_inconsistent_clock_are_rejected(self):
         self.b[0]["origin_us"] += 40_000
         with self.assertRaisesRegex(ValueError, "overlap"):
             merge(self.streams)
-        self.b[0]["origin_us"] = 101_000
+        self.b[0]["origin_us"] = 100_500
         for row in self.b[:-1]:
             row["us"] *= 2
         with self.assertRaisesRegex(ValueError, "rate"):

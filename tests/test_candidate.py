@@ -5,7 +5,7 @@ import unittest
 
 from app import make_server
 
-from scripts.check_candidate import validate
+from scripts.check_candidate import validate, validate_promotion
 from scripts.probe_candidate import probe, validate_response
 
 
@@ -39,6 +39,18 @@ class CandidateEvidenceTests(unittest.TestCase):
 
     def test_running_unready_candidate_and_distinct_ready_old_endpoints(self):
         self.assertEqual(self.check(*self.fixture()), "10.0.0.3")
+
+    def test_promotion_requires_retirement_and_two_ready_v2_endpoints(self):
+        pods, slices = self.fixture()
+        old = pods["items"][-1]
+        old["metadata"]["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+        with self.assertRaisesRegex(ValueError, "not drained"):
+            validate_promotion(pods, slices, "demo:v2", 2)
+        pods["items"].pop()
+        validate_promotion(pods, slices, "demo:v2", 2)
+        slices["items"][0]["endpoints"][0]["conditions"]["ready"] = False
+        with self.assertRaisesRegex(ValueError, "insufficient distinct"):
+            validate_promotion(pods, slices, "demo:v2", 2)
 
     def test_candidate_can_be_absent_from_slices(self):
         pods, slices = self.fixture()

@@ -17,6 +17,7 @@ export KUBECONFIG="$config"
 image="$cluster"  # unique tags avoid replacing unrelated local images
 load_dir=${LOAD_DIR:-"artifacts/$cluster"}
 load_pids=()
+phase_fds=()
 cleanup() {
   result=$?
   trap - EXIT
@@ -65,46 +66,55 @@ for version in v1 v2 v3; do
 done
 sed "s|rollout-lab:v1|$image:v1|g" manifests/workload.yaml > "$tmp/workload.yaml"
 k apply -f "$tmp/workload.yaml" -l rollout-stage=bootstrap
-# Reuse the client Pod manifest with a second identity and independent Pod IP.
-sed 's/^  name: client$/  name: client-b/' "$tmp/workload.yaml" | k apply -f - -l app=rollout-lab-client
-n wait --for=condition=Ready pod/client pod/client-b --timeout=90s
+# Reuse the bootstrap Pod spec. Each additional client gets its own Pod IP.
+names=$(python3 -c 'from scripts.continuous_load import CLIENTS; print(" ".join(CLIENTS))')
+read -r -a clients <<< "$names"
+for client in "${clients[@]:1}"; do
+  sed "s/^  name: client$/  name: $client/" "$tmp/workload.yaml" | k apply -f - -l app=rollout-lab-client
+done
+n wait --for=condition=Ready "${clients[@]/#/pod/}" --timeout=90s
 existing=$(n get deployment demo --ignore-not-found -o name)
 [[ -z "$existing" ]] || { echo "Deployment started before the load client" >&2; exit 1; }
 
-# Each client has its own phase marker. Traffic continues during kubectl calls.
+# Use the existing exec streams for control and results throughout the trial.
 mkdir -p "$load_dir"
-clients=(client client-b)
 signal_phase() {
-  local client pid status=0
-  local -a signals=()
-  for client in "${clients[@]}"; do
-    n exec "pod/$client" -- sh -ec 'printf "%s" "$1" > /control/next && mv /control/next /control/phase' sh "$1" &
-    signals+=("$!")
+  local fd
+  for fd in "${phase_fds[@]}"; do
+    printf '%s\n' "$1" >&"$fd"
   done
-  for pid in "${signals[@]}"; do wait "$pid" || status=1; done
-  return "$status"
 }
 phase() {
-  local name=$1 pattern i
+  local name=$1 pattern i index pending
   if [[ "$name" == startup ]]; then
     pattern='"event":"request","seq":0,'
   else
     signal_phase "$name"
     pattern="\"event\":\"phase\",\"phase\":\"$name\""
   fi
-  # Confirm both clients observed this boundary before changing the Deployment.
+  # Confirm every client observed this boundary before changing the Deployment.
   for ((i=0; i<150; i++)); do
-    if grep -Fq "$pattern" "$load_dir/client.jsonl" && grep -Fq "$pattern" "$load_dir/client-b.jsonl"; then return 0; fi
-    if [[ "$name" != stop ]]; then kill -0 "${load_pids[@]}" 2>/dev/null || break; fi
+    pending=0
+    for index in "${!clients[@]}"; do
+      if grep -Fq "$pattern" "$load_dir/${clients[index]}.jsonl"; then continue; fi
+      if [[ "$name" != stop ]] && ! kill -0 "${load_pids[index]}" 2>/dev/null; then
+        echo "${clients[index]} exited before acknowledging $name" >&2
+        return 1
+      fi
+      pending=1
+    done
+    if (( ! pending )); then return 0; fi
     sleep 0.1
   done
   echo "Missing load client acknowledgement for $name" >&2
   return 1
 }
-signal_phase startup
 for client in "${clients[@]}"; do
+  mkfifo "$tmp/$client.in"
+  exec {fd}<>"$tmp/$client.in"
+  phase_fds+=("$fd")
   kubectl --kubeconfig "$config" --context "kind-$cluster" --namespace rollout-lab \
-    exec -i "pod/$client" -- python -u - < scripts/continuous_load.py > "$load_dir/$client.jsonl" &
+    exec -i "pod/$client" -- python -u /app/continuous_load.py <&"$fd" > "$load_dir/$client.jsonl" &
   load_pids+=("$!")
 done
 phase startup
@@ -116,6 +126,26 @@ probe v1
 phase promote
 n set image deployment/demo "web=$image:v2"
 n rollout status deployment/demo --timeout=90s
+# Rollout status can precede the removal of terminating v1 Pods. Keep sending
+# traffic and record the routing transition until the Service is verified.
+phase drain
+for ((i=0; i<80; i++)); do
+  n get pods -l app=rollout-demo -o json > "$tmp/pods.json"
+  n get endpointslices -l kubernetes.io/service-name=demo -o json > "$tmp/slices.json"
+  if python3 - "$tmp/pods.json" "$tmp/slices.json" "$image:v2" <<'PY'
+import json, sys
+from scripts.check_candidate import validate_promotion
+with open(sys.argv[1]) as pods, open(sys.argv[2]) as slices:
+    try:
+        validate_promotion(json.load(pods), json.load(slices), sys.argv[3], 2)
+    except ValueError as exc:
+        sys.exit(str(exc))
+PY
+  then break; fi
+  sleep 0.25
+done
+(( i < 80 )) || { echo "Service never converged on two ready v2 endpoints" >&2; exit 1; }
+echo 'Verified v1 Pods drained and Service has two ready v2 endpoints'
 phase v2
 probe v2
 phase rejected
@@ -148,6 +178,7 @@ if [c["image"] for c in containers if c["name"] == "web"] != [sys.argv[1]]:
 phase stop
 for pid in "${load_pids[@]}"; do wait "$pid"; done
 load_pids=()
+for fd in "${phase_fds[@]}"; do exec {fd}>&-; done
 python3 scripts/merge_load.py "$load_dir"
 python3 scripts/analyze_load.py "$load_dir/requests.jsonl" "$load_dir/load.json"
 echo "Load evidence: $load_dir"

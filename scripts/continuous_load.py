@@ -3,12 +3,12 @@ import asyncio
 from http.client import HTTPException, parse_headers
 from io import BytesIO
 import json
-from pathlib import Path
+import select
 import socket
+import sys
 import time
 
-PHASE = Path("/control/phase")
-CLIENTS = ("client", "client-b")
+CLIENTS = ("client", "client-b", "client-c", "client-d")
 CLIENT_RPS = 500
 RPS = CLIENT_RPS * len(CLIENTS)
 PERIOD_NS = 1_000_000_000 // CLIENT_RPS
@@ -78,8 +78,29 @@ async def request(cluster_ip, seq):
             writer.close()
 
 
-def emit(**record):
-    print(json.dumps(record, separators=(",", ":")), flush=True)
+class RequestLog:
+    """Batch completed requests over kubectl exec. Never delay control markers."""
+    def __init__(self, stream):
+        self.stream = stream
+        self.lines = []
+
+    def emit(self, **record):
+        self.lines.append(json.dumps(record, separators=(",", ":")) + "\n")
+        if record["event"] != "request" or record["seq"] == 0 or len(self.lines) >= 32:
+            self.stream.write("".join(self.lines))
+            self.stream.flush()
+            self.lines.clear()
+
+
+def read_phase(stream, current):
+    # kubectl exec -i carries one line per transition. The runner waits for an
+    # acknowledgement before sending another one, so no read-ahead is needed.
+    if not select.select([stream], [], [], 0)[0]:
+        return current
+    label = stream.readline().strip()
+    if not label:
+        raise RuntimeError("Phase stream closed before stop")
+    return label
 
 
 def next_deadline(previous, now):
@@ -90,6 +111,7 @@ def next_deadline(previous, now):
 async def run():
     # The Service already exists and keeps its ClusterIP throughout the Deployment changes.
     cluster_ip = socket.gethostbyname(SERVICE)
+    emit = RequestLog(sys.stdout).emit
     pending = set()
     count = 0
     phase = "startup"
@@ -108,12 +130,12 @@ async def run():
              elapsed_us=elapsed, http=code, version=version, outcome=outcome)
 
     deadline = start
-    # Both Pods use the single kind node's monotonic clock.
+    # All clients use the single kind node's monotonic clock.
     emit(event="phase", phase=phase, us=0, target_rps=CLIENT_RPS,
          client=socket.gethostname(), origin_us=start // 1000)
     async with asyncio.TaskGroup() as group:
         while time.monotonic_ns() - start < MAX_SECONDS * 1_000_000_000:
-            label = PHASE.read_text().strip()
+            label = read_phase(sys.stdin, phase)
             if label != phase:
                 phase = label
                 emit(event="phase", phase=phase, us=(time.monotonic_ns() - start) // 1000)

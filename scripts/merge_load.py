@@ -1,4 +1,4 @@
-"""Reconstruct one request timeline from two Pods on the same kind node."""
+"""Reconstruct one request timeline from all client Pods on the same kind node."""
 from bisect import bisect_right
 from itertools import pairwise
 import heapq
@@ -16,7 +16,7 @@ else:
 
 def merge(streams):
     if set(streams) != set(CLIENTS):
-        raise ValueError("Both load clients are required")
+        raise ValueError(f"Expected client streams {CLIENTS}, got {tuple(streams)}")
     events = []
     boundaries = {name: [] for name in (*ALLOWED, "stop")}
     for client, stream in streams.items():
@@ -35,7 +35,7 @@ def merge(streams):
             else:
                 events.append(dict(item, client=client, client_seq=item["seq"], us=stamp))
 
-    # Each transition follows the preceding checks. Both clients acknowledge it
+    # Each transition follows the preceding checks. All clients acknowledge it
     # before the next mutation. Keep the entire recording, including startup skew.
     times = [min(values) for values in boundaries.values()]
     times[-1] = max(boundaries["stop"])
