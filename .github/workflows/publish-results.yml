@@ -6,10 +6,6 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
-  # This lab's tests are manual. Bootstrap from the last successful run on installation.
-  push:
-    branches: [main]
-    paths: ['.github/workflows/publish-results.yml']
 
 permissions:
   actions: read
@@ -32,4 +28,4 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - uses: m1stica1/m1stica1/.github/actions/lab-results@672168721e73b0b88e84c48df6e1a75371e098b3
+      - uses: m1stica1/m1stica1/.github/actions/lab-results@bf3c470f6b81148aaa997825b23b7574a53fb20a

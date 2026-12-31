@@ -69,7 +69,7 @@ If cleanup was interrupted, check `kind get clusters` before using `kind delete 
 
 ### Verify without Kubernetes
 
-In a Python virtual environment, run the same checks as the [manual workflow](.github/workflows/checks.yml).
+Run the CI checks locally in a Python virtual environment.
 
 ```bash
 python3 -m pip install -r requirements-test.txt
@@ -86,6 +86,8 @@ python3 -m unittest discover -s tests -v
 All **28 tests** passed on Windows with Python 3.12.16 and PyYAML 6.0.3. `bash -n scripts/rollout.sh` also passed. The [HTTP and manifest tests](tests/test_lab.py) check the application and its YAML configuration. The [candidate tests](tests/test_candidate.py) exercise loopback HTTP. Synthetic API responses cover Deployment, Pod and EndpointSlice checks.
 
 ### GitHub Actions
+
+[Local lab checks](.github/workflows/checks.yml) runs on every push to `main` and when a pull request opens, reopens or receives new commits. You can also start it from the Actions tab. Only successful push and manual runs on `main` [update these results](.github/workflows/publish-results.yml).
 
 <!-- ci:results:start -->
 
