@@ -9,6 +9,7 @@ import yaml
 
 from app import make_server
 from scripts.check_state import validate
+from scripts.continuous_load import FIRST_PORT, PORT_COUNT
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,6 +30,10 @@ class HealthContractTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 worker.join(timeout=3)
+
+    def test_server_accept_queue(self):
+        with make_server('127.0.0.1', 0, ROOT / 'releases/v1.json') as server:
+            self.assertGreaterEqual(server.request_queue_size, 128)
 
     def test_v1_is_ready(self):
         self.assertEqual(self.request('v1', '/healthz'), (200, {'version': 'v1', 'status': 'ok'}))
@@ -55,6 +60,14 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(service['selector'], deployment['selector']['matchLabels'])
         self.assertEqual(service['selector'], deployment['template']['metadata']['labels'])
         self.assertNotEqual(service['selector'], self.objects['Pod']['metadata']['labels'])
+
+    def test_probe_ports_are_separate_from_load_in_client_pod_only(self):
+        client = self.objects['Pod']['spec']['securityContext']
+        self.assertEqual(client['sysctls'], [{
+            'name': 'net.ipv4.ip_local_port_range', 'value': f'{FIRST_PORT + PORT_COUNT} 65535'
+        }])
+        web = self.objects['Deployment']['spec']['template']['spec']['securityContext']
+        self.assertNotIn('sysctls', web)
 
     def test_rolling_update_preserves_replicas(self):
         spec = self.objects['Deployment']['spec']

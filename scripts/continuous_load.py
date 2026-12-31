@@ -1,104 +1,132 @@
 """Fixed-rate Service traffic from the in-cluster client. Stream one JSON record per attempt."""
-from concurrent.futures import ThreadPoolExecutor
-from http.client import HTTPConnection, HTTPException
+import asyncio
+from http.client import HTTPException, parse_headers
+from io import BytesIO
 import json
 from pathlib import Path
-import threading
+import socket
 import time
 
 PHASE = Path("/control/phase")
-RPS = 100
+RPS = 500
 PERIOD_NS = 1_000_000_000 // RPS
 # A full second of attempts can be waiting for connections during cold start.
-MAX_IN_FLIGHT = 128
+MAX_IN_FLIGHT = 640
 MAX_SECONDS = 600
+# Keep the same client/Service tuple from recurring across a normal rollout.
+# The client Pod reserves higher ports for independently scheduled probes.
+FIRST_PORT = 4096
+PORT_COUNT = 50_000
+SERVICE = "demo.rollout-lab.svc.cluster.local"
+REQUEST = (f"GET /version HTTP/1.0\r\nHost: {SERVICE}:8080\r\nConnection: close\r\n\r\n").encode()
 
 
-def request():
-    """Open one connection. No redirects, retries, or connection reuse."""
-    conn = HTTPConnection("demo.rollout-lab.svc.cluster.local", 8080, timeout=1)
+def classify(code, body):
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return code, "unknown", "invalid" if code == 200 else "http"
+    version = payload.get("version") if isinstance(payload, dict) else None
+    if version not in ("v1", "v2", "v3"):
+        version = "unknown"
+    if code != 200:
+        return code, version, "http"
+    if version == "unknown" or payload != {"version": version, "status": "ok"}:
+        return code, version, "invalid"
+    return code, version, "ok"
+
+
+def source_port(seq):
+    return FIRST_PORT + seq % PORT_COUNT
+
+
+async def request(cluster_ip, seq):
+    """One bounded HTTP/1.0 exchange with the lab Service. Never retry or follow redirects."""
+    writer = None
     code = 0
     try:
-        conn.request("GET", "/version", headers={"Connection": "close"})
-        response = conn.getresponse()
-        code = response.status
-        body = response.read(4097)
-        try:
-            payload = json.loads(body)
-        except (ValueError, UnicodeError):
-            return code, "unknown", "invalid" if code == 200 else "http"
-        version = payload.get("version") if isinstance(payload, dict) else None
-        if version not in ("v1", "v2", "v3"):
-            version = "unknown"
-        if code != 200:
-            return code, version, "http"
-        if version == "unknown" or payload != {"version": version, "status": "ok"}:
-            return code, version, "invalid"
-        return code, version, "ok"
+        async with asyncio.timeout(1):
+            reader, writer = await asyncio.open_connection(
+                cluster_ip, 8080, local_addr=("0.0.0.0", source_port(seq)), limit=16384
+            )
+            writer.write(REQUEST)
+            await writer.drain()
+            head = await reader.readuntil(b"\r\n\r\n")
+            status, _, fields = head.partition(b"\r\n")
+            protocol, number, *_ = status.split()
+            if protocol not in (b"HTTP/1.0", b"HTTP/1.1") or len(number) != 3 or not number.isdigit():
+                raise ValueError("Malformed status line")
+            code = int(number)
+            headers = parse_headers(BytesIO(fields))
+            size = int(headers.get("Content-Length", "-1"))
+            if not 0 <= size <= 4096 or "Transfer-Encoding" in headers:
+                raise ValueError("Unexpected response framing")
+            body = await reader.readexactly(size)
+            if await reader.read(1):  # The lab server closes each HTTP/1.0 response.
+                raise ValueError("Trailing bytes")
+            return classify(code, body)
     except TimeoutError:
         return code, "unknown", "timeout"
-    except (OSError, HTTPException):
+    except (OSError, asyncio.IncompleteReadError):
         return code, "unknown", "transport"
+    except (ValueError, HTTPException, asyncio.LimitOverrunError):
+        return code, "unknown", "invalid"
     finally:
-        conn.close()
+        if writer is not None:
+            writer.close()
 
 
 def emit(**record):
     print(json.dumps(record, separators=(",", ":")), flush=True)
 
 
-def run():
-    # Phase changes and request starts use the same monotonic clock inside the Pod.
-    lock = threading.Lock()
+def next_deadline(previous, now):
+    # Correct small scheduling delays gradually. Never dump a backlog in one burst.
+    return max(previous + PERIOD_NS, now - 8 * PERIOD_NS)
+
+
+async def run():
+    # The Service already exists and keeps its ClusterIP throughout the Deployment changes.
+    cluster_ip = socket.gethostbyname(SERVICE)
+    pending = set()
     count = 0
     phase = "startup"
     start = time.monotonic_ns()
 
-    def sample():
+    async def sample():
         nonlocal count
-        with lock:
-            if phase == "stop":
-                return
-            seq, label = count, phase
-            count += 1
-            sent = time.monotonic_ns()
-        code, version, outcome = request()
+        if phase == "stop":
+            return
+        seq, label = count, phase
+        count += 1
+        sent = time.monotonic_ns()
+        code, version, outcome = await request(cluster_ip, seq)
         elapsed = (time.monotonic_ns() - sent) // 1000
-        with lock:
-            emit(event="request", seq=seq, phase=label, us=(sent - start) // 1000,
-                 elapsed_us=elapsed, http=code, version=version, outcome=outcome)
+        emit(event="request", seq=seq, phase=label, us=(sent - start) // 1000,
+             elapsed_us=elapsed, http=code, version=version, outcome=outcome)
 
     deadline = start
     emit(event="phase", phase=phase, us=0, target_rps=RPS)
-    with ThreadPoolExecutor(max_workers=MAX_IN_FLIGHT) as workers:
-        pending = set()
+    async with asyncio.TaskGroup() as group:
         while time.monotonic_ns() - start < MAX_SECONDS * 1_000_000_000:
             label = PHASE.read_text().strip()
             if label != phase:
-                with lock:
-                    phase = label
-                    emit(event="phase", phase=phase, us=(time.monotonic_ns() - start) // 1000)
+                phase = label
+                emit(event="phase", phase=phase, us=(time.monotonic_ns() - start) // 1000)
                 if phase == "stop":
                     break
-            # A slow request must not hide later completions or their exceptions.
-            finished = {future for future in pending if future.done()}
-            for future in finished:
-                future.result()
-            pending.difference_update(finished)
             if len(pending) >= MAX_IN_FLIGHT:
                 raise RuntimeError("The load client cannot sustain the request rate")
-            pending.add(workers.submit(sample))
-            deadline += PERIOD_NS
+            task = group.create_task(sample())
+            pending.add(task)
+            task.add_done_callback(pending.discard)
             now = time.monotonic_ns()
-            if deadline < now:  # Skip missed slots instead of creating a catch-up burst.
-                deadline += ((now - deadline) // PERIOD_NS + 1) * PERIOD_NS
-            time.sleep((deadline - now) / 1e9)
+            deadline = next_deadline(deadline, now)
+            await asyncio.sleep(max(PERIOD_NS // 2, deadline - now) / 1e9)
         else:
             raise TimeoutError("Rollout did not signal stop within the load window")
-        for future in pending:
-            future.result()
     emit(event="end", count=count)
 
 
 if __name__ == "__main__":
-    run()
+    asyncio.run(run())

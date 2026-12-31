@@ -5,6 +5,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
+class LabHTTPServer(ThreadingHTTPServer):
+    # Absorb brief scheduling stalls while a single ready replica serves the load.
+    request_queue_size = 128
+
+
 def load_release(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("version"), str) or not data["version"]:
@@ -41,7 +46,7 @@ def make_server(host, port, manifest):
         def log_message(self, *_):
             pass
 
-    return ThreadingHTTPServer((host, port), Handler)
+    return LabHTTPServer((host, port), Handler)
 
 
 def main():

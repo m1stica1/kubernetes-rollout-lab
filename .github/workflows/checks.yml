@@ -50,7 +50,7 @@ jobs:
           CHECKSUMS
           chmod +x kind kubectl
           echo "$PWD" >> "$GITHUB_PATH"
-      - name: Test Service availability at 100 requests per second
+      - name: Test Service availability at 500 requests per second
         shell: bash
         env:
           LOAD_DIR: ${{ runner.temp }}/rollout-evidence
