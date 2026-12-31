@@ -12,7 +12,8 @@ What happens when a new Pod starts but fails its readiness probe? This AI-assist
 
 ```mermaid
 flowchart LR
-    C["In-cluster test client"] -->|GET /version · 500 requests/s| S["ClusterIP Service"]
+    C["Client Pod A"] -->|500 requests/s| S["ClusterIP Service · 1000 requests/s"]
+    E["Client Pod B"] -->|500 requests/s| S
     S --> A["Ready v2 Pod"]
     S --> B["Ready v2 Pod"]
     C -.->|Direct GET /healthz| X["Unready v3 Pod · HTTP 503"]
@@ -24,7 +25,7 @@ flowchart LR
 
 <a name="repository-map"></a>
 
-The [workload manifest](manifests/workload.yaml) gives the Deployment two replicas, `maxUnavailable: 0` and `maxSurge: 1`. Kubernetes can start a third Pod while both v2 replicas continue serving. The Service selector excludes the test client.
+The [workload manifest](manifests/workload.yaml) gives the Deployment two replicas, `maxUnavailable: 0` and `maxSurge: 1`. Kubernetes can start a third Pod while both v2 replicas continue serving. The Service selector excludes both test clients.
 
 - **Readiness.** Each [image](Dockerfile) contains a [release manifest](releases/). The [HTTP service](app.py) follows the health contract from [DevOps Release Lab](https://github.com/m1stica1/devops-release-lab). Version v3 deliberately returns HTTP 503 on `/healthz`. There is no liveness probe to restart it.
 - **Routing.** The client [requests `/version` through the ClusterIP Service](scripts/check_service.py) and [checks v3 directly](scripts/probe_candidate.py) by Pod IP. These paths answer different questions about availability and candidate health.
@@ -32,13 +33,13 @@ The [workload manifest](manifests/workload.yaml) gives the Deployment two replic
 
 ## Continuous load
 
-The [client](scripts/continuous_load.py) targets **500 requests per second**. It resolves the Service name once and opens a fresh TCP connection to the ClusterIP every 2 ms. Each HTTP exchange has a one-second deadline and no retries. The asynchronous client allows up to 640 requests in flight to cover cold start. It records actual start times and limits catch-up after scheduling delays.
+Two [clients](scripts/continuous_load.py) target **1,000 requests per second** in total. Each Pod resolves the Service once, then sends 500 requests/s to `/version` over fresh TCP connections. Each request has a one-second deadline and no retries. Each client permits up to 640 requests in flight, records actual start times and recovers up to 50 ms of scheduling delays gradually.
 
-The [HTTP server](app.py) queues up to 128 pending connections to absorb short stalls. To limit reuse of existing Service connection tracking entries, the load client cycles through 50,000 source ports (4096–54095). At the target rate, a port is reused after 100 seconds. Only the client Pod sets its automatic port range to 54096–65535 so independent probes stay outside this pool.
+Each Pod has its own IP and cycles through 50,000 source ports (4096–54095). At 500 requests/s per Pod, a source address and port pair repeats after 100 seconds. Both clients use the range 54096–65535 for automatically allocated ports, keeping separate probes outside the load pool.
 
-The first ready replica can receive the entire load before its peer joins the Service. With a 200m CPU limit per replica, [run #15](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52927958434) recorded 55 timeouts during that initial deployment after v1 had already served a healthy response. The lab now allows 500m CPU per web replica. The memory limit stays at 96 MiB and the same availability checks apply from the first healthy response.
+The first ready replica can receive the entire load before its peer joins the Service. At 500 requests/s with a 200m CPU limit, [run #15](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52927958434) recorded 55 timeouts after v1 had already served a healthy response. At the new target each web replica can use up to 1 CPU and 96 MiB of memory. The [HTTP server](app.py) queues up to 128 pending connections.
 
-The runner creates the namespace, Service and client first, waits for the first attempt, then deploys v1. Traffic continues through the final image check after rollback. The direct v3 health probe and the four sets of 12 checks are separate from this stream.
+The runner creates the namespace, Service and two client Pods first. It waits for both clients to make their first attempt before deploying v1. Traffic continues through the final image check after rollback. The direct v3 health probe and the four sets of 12 checks are separate from this stream.
 
 | Phase | Expected Service response |
 | --- | --- |
@@ -48,11 +49,13 @@ The runner creates the namespace, Service and client first, waits for the first 
 | Stable v2 and failed v3 | Healthy v2 only, including the wait for the progress deadline |
 | Undo and recovery | Healthy v2 throughout rollback and after the image check |
 
-The runner signals each transition through a small client-only volume and waits for acknowledgement before changing the Deployment. All request starts and phase boundaries use the same monotonic clock. New replicas must stay ready for two seconds. A five-second `preStop` delay lets terminating Pods finish serving while routing updates propagate.
+The runner signals transitions through each client's private volume and waits for both acknowledgements before changing the Deployment. The [merge script](scripts/merge_load.py) checks each stream independently and aligns request starts on the single kind node's monotonic clock. Each phase begins at the first marker from either client. Recording ends at the later stop marker. The merged stream preserves each client's identity and sequence number. This method requires both Pods to share the same node clock.
+
+New replicas must stay ready for two seconds. A five-second `preStop` delay lets terminating Pods finish serving while routing updates propagate.
 
 The [analyzer](scripts/analyze_load.py) finds the first healthy v1 response by completion time. The measured interval starts when that request was sent. It includes that request and every later start, even if responses arrive out of order. Every measured request must return HTTP 200 and the expected JSON. Unexpected HTTP responses during cold start, missing requests or phases, and gaps over 250 ms between request starts also fail the job.
 
-The minimum accepted rate is 475 requests/s (95% of the target) across the whole run and from the first valid v1 onward. Each phase must also reach 475 requests/s, allowing one request for a boundary that falls between two starts. The report shows observed rates, cold-start attempts, per-phase counts, response versions, p95 latency and the longest gap between request starts.
+CI requires at least 950 requests/s combined and 475 requests/s per client (95% of target) over the whole run and from the first valid v1 onward. The same thresholds apply per phase, allowing one request at a phase boundary. The report calculates throughput from counts and elapsed time and p95 from individual latencies across both clients.
 
 ## Quick start
 
@@ -84,7 +87,9 @@ The v3 progress-deadline error is expected. Look for the final `PASS` line and e
 The runner saves a summary and the request stream in `artifacts/<cluster-name>/`. To choose a new output directory, set `LOAD_DIR` before running the script. To replay a downloaded artifact, use the code at the tested commit and unpack the files into the repository root.
 
 ```bash
+python3 scripts/merge_load.py .
 python3 scripts/analyze_load.py requests.jsonl replay.json
+diff -u load.json replay.json
 ```
 
 ### Inspect a retained cluster
@@ -122,7 +127,7 @@ The [Kubernetes rollout workflow](.github/workflows/checks.yml) runs on pushes t
 1. `unit-and-manifest` checks Bash syntax, HTTP behavior, manifests and Kubernetes API fixtures.
 2. `kind-rollout` creates a single-node Kubernetes cluster on a fresh Ubuntu runner. It runs [the same script as the local lab](scripts/rollout.sh), checks the four phases and verifies cleanup. The expected v3 progress deadline only passes if the API confirms the stall, the unready Pod returns the expected 503 payload and the Service still serves v2.
 
-The job summary shows the results by phase. The `kind-rollout` artifact includes `requests.jsonl` (individual attempts and phase boundaries), `load.json` (analysis) and `kind-results.txt` (rollout checks). GitHub retains it for 14 days. Only successful push and manual runs on `main` [update these results](.github/workflows/publish-results.yml).
+The job summary shows the results by phase. The `kind-rollout` artifact includes `client.jsonl` and `client-b.jsonl` (raw streams), `requests.jsonl` (combined timeline), `load.json` (analysis) and `kind-results.txt` (rollout checks). GitHub retains it for 14 days. Only successful push and manual runs on `main` [update these results](.github/workflows/publish-results.yml).
 
 <!-- ci:results:start -->
 

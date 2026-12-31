@@ -11,7 +11,6 @@ if __package__:
 else:
     from continuous_load import RPS
 
-MIN_RPS = RPS * 0.95
 MAX_GAP_US = 250_000
 ALLOWED = {
     "startup": ("v1",), "v1": ("v1",), "promote": ("v1", "v2"),
@@ -66,15 +65,16 @@ def parse(records):
     return rows, bounds
 
 
-def analyze(records):
+def analyze(records, *, target_rps=RPS):
+    min_rps = target_rps * 0.95
     failures = []
-    report = dict(status="failed", failures=failures, target_rps=RPS)
+    report = dict(status="failed", failures=failures, target_rps=target_rps)
     try:
         stream = list(records)
         if not stream or stream[-1]["event"] != "end":
             raise ValueError("Missing end marker")
         rows, bounds = parse(stream[:-1])
-        if stream[0].get("target_rps") != RPS:
+        if stream[0].get("target_rps") != target_rps:
             raise ValueError("Generator target differs from the expected rate")
         stop = bounds["restored"][1]
         count = stream[-1]["count"]
@@ -84,7 +84,7 @@ def analyze(records):
         gap = max(b - a for a, b in zip(starts, starts[1:]))
         if gap > MAX_GAP_US:
             failures.append("A request start gap exceeded 250 ms")
-        if len(rows) * 1_000_000 < MIN_RPS * stop:
+        if len(rows) * 1_000_000 < min_rps * stop:
             failures.append("Request rate below 95% of target")
 
         # A connection opened during startup may complete long after a newer one.
@@ -107,7 +107,7 @@ def analyze(records):
         live = rows[cold:]
         first = live[0]["us"] if live else None
         serving_us = stop - first if live else 0
-        if live and len(live) * 1_000_000 < MIN_RPS * serving_us:
+        if live and len(live) * 1_000_000 < min_rps * serving_us:
             failures.append("Request rate after first v1 below 95% of target")
         report.update(total=len(rows), cold=cold, max_gap_ms=milliseconds(gap),
                       actual_rps=round(len(rows) * 1_000_000 / stop, 2),
@@ -127,7 +127,7 @@ def analyze(records):
             if not total:
                 failures.append(f"No requests during {phase}")
             # A phase boundary can split a single request interval.
-            elif (total + 1) * 1_000_000 < MIN_RPS * span_us:
+            elif (total + 1) * 1_000_000 < min_rps * span_us:
                 failures.append(f"{phase} request rate below 95% of target")
             if summary["errors"]:
                 failures.append(f"{phase} had {summary['errors']} failed or unexpected responses")

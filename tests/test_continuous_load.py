@@ -10,19 +10,21 @@ from scripts import continuous_load as load
 
 class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
     def test_rate_and_capacity_for_one_second_of_pending_connections(self):
-        self.assertEqual(load.RPS, 500)
+        self.assertEqual(load.RPS, 1000)
+        self.assertEqual(load.CLIENT_RPS, 500)
         self.assertEqual(load.PERIOD_NS, 2_000_000)
-        self.assertGreater(load.MAX_IN_FLIGHT, load.RPS)
+        self.assertGreater(load.MAX_IN_FLIGHT, load.CLIENT_RPS)
 
     def test_source_ports_stay_distinct_for_100_seconds(self):
-        ports = [load.source_port(i) for i in range(100 * load.RPS)]
+        ports = [load.source_port(i) for i in range(100 * load.CLIENT_RPS)]
         self.assertEqual(len(set(ports)), 50_000)
         self.assertEqual(load.source_port(len(ports)), ports[0])
 
     def test_pacing_recovers_small_delays_and_bounds_backlog(self):
         self.assertEqual(load.next_deadline(0, 100_000), 2_000_000)
         self.assertEqual(load.next_deadline(0, 3_000_000), 2_000_000)
-        self.assertEqual(load.next_deadline(0, 50_000_000), 34_000_000)
+        self.assertEqual(load.next_deadline(0, 35_000_000), 2_000_000)
+        self.assertEqual(load.next_deadline(0, 75_000_000), 25_000_000)
 
     async def test_real_http_responses(self):
         connect = asyncio.open_connection

@@ -62,8 +62,8 @@ spec:
               cpu: 20m
               memory: 32Mi
             limits:
-              # The first ready replica can receive all 500 requests/s.
-              cpu: 500m
+              # One ready replica may receive both clients' entire 1000 requests/s.
+              cpu: 1000m
               memory: 96Mi
           securityContext:
             allowPrivilegeEscalation: false

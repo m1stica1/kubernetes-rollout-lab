@@ -16,14 +16,16 @@ config="$tmp/kubeconfig"
 export KUBECONFIG="$config"
 image="$cluster"  # unique tags avoid replacing unrelated local images
 load_dir=${LOAD_DIR:-"artifacts/$cluster"}
-load_pid=
+load_pids=()
 cleanup() {
   result=$?
   trap - EXIT
-  if [[ -n "$load_pid" ]]; then
+  if (( ${#load_pids[@]} )); then
     signal_phase stop || true
-    kill "$load_pid" 2>/dev/null || true
-    wait "$load_pid" 2>/dev/null || true
+    for pid in "${load_pids[@]}"; do
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    done
   fi
   if [[ ${KEEP_CLUSTER:-0} == 1 ]]; then
     printf 'Retained cluster %s; kubeconfig: %s\n' "$cluster" "$config"
@@ -63,37 +65,48 @@ for version in v1 v2 v3; do
 done
 sed "s|rollout-lab:v1|$image:v1|g" manifests/workload.yaml > "$tmp/workload.yaml"
 k apply -f "$tmp/workload.yaml" -l rollout-stage=bootstrap
-n wait --for=condition=Ready pod/client --timeout=90s
+# Reuse the client Pod manifest with a second identity and independent Pod IP.
+sed 's/^  name: client$/  name: client-b/' "$tmp/workload.yaml" | k apply -f - -l app=rollout-lab-client
+n wait --for=condition=Ready pod/client pod/client-b --timeout=90s
 existing=$(n get deployment demo --ignore-not-found -o name)
 [[ -z "$existing" ]] || { echo "Deployment started before the load client" >&2; exit 1; }
 
-# Only the phase marker is writable in the client. Traffic continues during kubectl calls.
+# Each client has its own phase marker. Traffic continues during kubectl calls.
 mkdir -p "$load_dir"
-stream="$load_dir/requests.jsonl"
+clients=(client client-b)
 signal_phase() {
-  n exec pod/client -- sh -ec 'printf "%s" "$1" > /control/next && mv /control/next /control/phase' sh "$1"
+  local client pid status=0
+  local -a signals=()
+  for client in "${clients[@]}"; do
+    n exec "pod/$client" -- sh -ec 'printf "%s" "$1" > /control/next && mv /control/next /control/phase' sh "$1" &
+    signals+=("$!")
+  done
+  for pid in "${signals[@]}"; do wait "$pid" || status=1; done
+  return "$status"
 }
 phase() {
-  local name=$1 pattern
+  local name=$1 pattern i
   if [[ "$name" == startup ]]; then
     pattern='"event":"request","seq":0,'
   else
     signal_phase "$name"
     pattern="\"event\":\"phase\",\"phase\":\"$name\""
   fi
-  # Confirm the client observed this boundary before changing the Deployment.
+  # Confirm both clients observed this boundary before changing the Deployment.
   for ((i=0; i<150; i++)); do
-    if grep -Fq "$pattern" "$stream"; then return 0; fi
-    kill -0 "$load_pid" 2>/dev/null || break
+    if grep -Fq "$pattern" "$load_dir/client.jsonl" && grep -Fq "$pattern" "$load_dir/client-b.jsonl"; then return 0; fi
+    if [[ "$name" != stop ]]; then kill -0 "${load_pids[@]}" 2>/dev/null || break; fi
     sleep 0.1
   done
-  echo "Load client did not acknowledge $name" >&2
+  echo "Missing load client acknowledgement for $name" >&2
   return 1
 }
 signal_phase startup
-kubectl --kubeconfig "$config" --context "kind-$cluster" --namespace rollout-lab \
-  exec -i pod/client -- python -u - < scripts/continuous_load.py > "$stream" &
-load_pid=$!
+for client in "${clients[@]}"; do
+  kubectl --kubeconfig "$config" --context "kind-$cluster" --namespace rollout-lab \
+    exec -i "pod/$client" -- python -u - < scripts/continuous_load.py > "$load_dir/$client.jsonl" &
+  load_pids+=("$!")
+done
 phase startup
 k apply -f "$tmp/workload.yaml" -l rollout-stage=release
 n rollout status deployment/demo --timeout=90s
@@ -133,8 +146,9 @@ if [c["image"] for c in containers if c["name"] == "web"] != [sys.argv[1]]:
     raise SystemExit("Rollback did not restore the expected web image")
 ' "$image:v2"
 phase stop
-wait "$load_pid"
-load_pid=
-python3 scripts/analyze_load.py "$stream" "$load_dir/load.json"
+for pid in "${load_pids[@]}"; do wait "$pid"; done
+load_pids=()
+python3 scripts/merge_load.py "$load_dir"
+python3 scripts/analyze_load.py "$load_dir/requests.jsonl" "$load_dir/load.json"
 echo "Load evidence: $load_dir"
 echo 'PASS: healthy image rollout, failed readiness gate, Service checks, explicit rollback'

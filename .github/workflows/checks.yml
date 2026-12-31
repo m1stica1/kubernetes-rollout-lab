@@ -50,7 +50,7 @@ jobs:
           CHECKSUMS
           chmod +x kind kubectl
           echo "$PWD" >> "$GITHUB_PATH"
-      - name: Test Service availability at 500 requests per second
+      - name: Test Service availability at 1000 requests per second
         shell: bash
         env:
           LOAD_DIR: ${{ runner.temp }}/rollout-evidence
@@ -73,5 +73,7 @@ jobs:
             ${{ runner.temp }}/rollout-evidence/kind-results.txt
             ${{ runner.temp }}/rollout-evidence/load.json
             ${{ runner.temp }}/rollout-evidence/requests.jsonl
+            ${{ runner.temp }}/rollout-evidence/client.jsonl
+            ${{ runner.temp }}/rollout-evidence/client-b.jsonl
           if-no-files-found: error
           retention-days: 14
