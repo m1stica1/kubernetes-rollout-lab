@@ -62,7 +62,8 @@ spec:
               cpu: 20m
               memory: 32Mi
             limits:
-              cpu: 200m
+              # The first ready replica can receive all 500 requests/s.
+              cpu: 500m
               memory: 96Mi
           securityContext:
             allowPrivilegeEscalation: false

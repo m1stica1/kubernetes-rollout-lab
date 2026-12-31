@@ -36,6 +36,8 @@ The [client](scripts/continuous_load.py) targets **500 requests per second**. It
 
 The [HTTP server](app.py) queues up to 128 pending connections to absorb short stalls. To limit reuse of existing Service connection tracking entries, the load client cycles through 50,000 source ports (4096–54095). At the target rate, a port is reused after 100 seconds. Only the client Pod sets its automatic port range to 54096–65535 so independent probes stay outside this pool.
 
+The first ready replica can receive the entire load before its peer joins the Service. With a 200m CPU limit per replica, [run #15](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52927958434) recorded 55 timeouts during that initial deployment after v1 had already served a healthy response. The lab now allows 500m CPU per web replica. The memory limit stays at 96 MiB and the same availability checks apply from the first healthy response.
+
 The runner creates the namespace, Service and client first, waits for the first attempt, then deploys v1. Traffic continues through the final image check after rollback. The direct v3 health probe and the four sets of 12 checks are separate from this stream.
 
 | Phase | Expected Service response |
