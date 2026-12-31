@@ -1,8 +1,11 @@
 """Tiny read-only HTTP service with a release manifest."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from io import BytesIO
 import json
 import socket
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import BoundedSemaphore
@@ -31,8 +34,14 @@ class LabHTTPServer(ThreadingHTTPServer):
                 head = request.recv(4096, socket.MSG_PEEK | socket.MSG_DONTWAIT)
             except BlockingIOError:
                 head = b""
-            if b"\r\n\r\n" in head:
-                self.process_request_thread(request, client_address)
+            if (head.startswith(b"GET ") and head.endswith(b"\r\n\r\n")
+                    and head.count(b"\r\n\r\n") == 1):
+                request.settimeout(1)
+                raw = request.recv(len(head))
+                if raw != head:
+                    raise ConnectionError("Incomplete request")
+                request.sendall(self.render(raw, int(time.time())))
+                self.shutdown_request(request)
                 return
         self.slots.acquire()
         try:
@@ -88,7 +97,25 @@ def make_server(host, port, manifest):
         def log_message(self, *_):
             pass
 
-    return LabHTTPServer((host, port), Handler)
+    class BufferedHandler(Handler):
+        def setup(self):
+            self.rfile = BytesIO(self.request)
+            self.wfile = BytesIO()
+
+        def finish(self):
+            self.response = self.wfile.getvalue()
+            super().finish()
+
+    server = LabHTTPServer((host, port), Handler)
+
+    @lru_cache(maxsize=32)
+    def render(raw, second):
+        # A release is immutable. Key the rendered response on the complete GET
+        # and current second (HTTP Date), with a separate cache for each server.
+        return BufferedHandler(raw, (host, port), server).response
+
+    server.render = render
+    return server
 
 
 def main():

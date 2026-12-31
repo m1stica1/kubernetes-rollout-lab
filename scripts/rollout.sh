@@ -198,8 +198,6 @@ probe v2
 phase rollback
 n rollout undo deployment/demo
 n rollout status deployment/demo --timeout=90s
-phase restored
-probe v2
 n get deployment demo -o json | python3 -c '
 import json, sys
 deployment = json.load(sys.stdin)
@@ -207,6 +205,8 @@ containers = deployment["spec"]["template"]["spec"]["containers"]
 if [c["image"] for c in containers if c["name"] == "web"] != [sys.argv[1]]:
     raise SystemExit("Rollback did not restore the expected web image")
 ' "$image:v2"
+phase restored
+probe v2
 phase stop
 docker exec "$node" sh -ec 'echo "Node conntrack entries after recording $(cat /proc/sys/net/netfilter/nf_conntrack_count)"'
 for index in "${!load_pids[@]}"; do
