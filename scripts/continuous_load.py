@@ -7,7 +7,10 @@ import threading
 import time
 
 PHASE = Path("/control/phase")
-PERIOD_NS = 50_000_000  # 20 starts per second, independent of response time
+RPS = 100
+PERIOD_NS = 1_000_000_000 // RPS
+# A full second of attempts can be waiting for connections during cold start.
+MAX_IN_FLIGHT = 128
 MAX_SECONDS = 600
 
 
@@ -66,9 +69,9 @@ def run():
                  elapsed_us=elapsed, http=code, version=version, outcome=outcome)
 
     deadline = start
-    emit(event="phase", phase=phase, us=0)
-    with ThreadPoolExecutor(max_workers=24) as workers:
-        pending = []
+    emit(event="phase", phase=phase, us=0, target_rps=RPS)
+    with ThreadPoolExecutor(max_workers=MAX_IN_FLIGHT) as workers:
+        pending = set()
         while time.monotonic_ns() - start < MAX_SECONDS * 1_000_000_000:
             label = PHASE.read_text().strip()
             if label != phase:
@@ -77,11 +80,14 @@ def run():
                     emit(event="phase", phase=phase, us=(time.monotonic_ns() - start) // 1000)
                 if phase == "stop":
                     break
-            while pending and pending[0].done():
-                pending.pop(0).result()
-            if len(pending) >= 100:
+            # A slow request must not hide later completions or their exceptions.
+            finished = {future for future in pending if future.done()}
+            for future in finished:
+                future.result()
+            pending.difference_update(finished)
+            if len(pending) >= MAX_IN_FLIGHT:
                 raise RuntimeError("The load client cannot sustain the request rate")
-            pending.append(workers.submit(sample))
+            pending.add(workers.submit(sample))
             deadline += PERIOD_NS
             now = time.monotonic_ns()
             if deadline < now:  # Skip missed slots instead of creating a catch-up burst.
