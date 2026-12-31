@@ -6,7 +6,7 @@
   "attempt": 1,
   "date": "2026-12-31",
   "jobs": {
-    "unit-and-manifest": 163821284522
+    "unit-and-manifest": 163838134060
   },
   "metrics": {
     "python": "3.12.16",
@@ -16,10 +16,10 @@
   },
   "node20_warning": false,
   "node24": true,
-  "number": 3,
+  "number": 5,
   "repo": "kubernetes-rollout-lab",
-  "run": 52915004951,
+  "run": 52920184690,
   "schema": 1,
-  "sha": "ce00a47cd76af45cc38ebd8a0d1507211c3c1413",
+  "sha": "963a9605e3244b1c396a0d3e5ee162c24fc48e9d",
   "workflow": "checks.yml"
 }
