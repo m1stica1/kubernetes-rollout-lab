@@ -1,16 +1,18 @@
-import asyncio
+import select
+import socket
+import time
 from io import StringIO
 import json
 from pathlib import Path
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from app import make_server
 from scripts import continuous_load as load
 
 
-class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
+class ContinuousClientTests(unittest.TestCase):
     def test_clients_wait_for_shared_start_before_measuring(self):
         ready = StringIO()
         control = StringIO("startup\nv1\n")
@@ -69,26 +71,55 @@ class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(load.next_deadline(0, 35_000_000), 2_000_000)
         self.assertEqual(load.next_deadline(0, 75_000_000), 25_000_000)
 
-    async def test_real_http_responses(self):
-        loop = asyncio.get_running_loop()
-        connect = loop.sock_connect
+    def test_stop_drains_the_last_pending_request_without_starting_another(self):
+        output = StringIO()
+        now = 0
+
+        def wait(reading, writing, errors, delay):
+            nonlocal now
+            now += round(delay * 1e9)
+            return [], [], []
+
+        with (
+            patch.object(load.time, "monotonic_ns", side_effect=lambda: now),
+            patch.object(load.socket, "gethostbyname", return_value="127.0.0.1"),
+            patch.object(load.socket, "socket") as factory,
+            patch.object(load, "await_start"),
+            patch.object(load, "read_phase", side_effect=["startup", "stop"]),
+            patch.object(load.select, "select", side_effect=wait),
+            patch.object(load.sys, "stdout", output),
+        ):
+            load.run()
+        start, stop, last, end = map(json.loads, output.getvalue().splitlines())
+        self.assertEqual((start["phase"], stop["phase"]), ("startup", "stop"))
+        self.assertEqual(stop["us"], 2000)
+        self.assertEqual((last["seq"], last["phase"], last["us"]), (0, "startup", 0))
+        self.assertEqual((last["outcome"], last["elapsed_us"]), ("timeout", 1_000_000))
+        self.assertEqual(end, {"event": "end", "count": 1})
+        factory.assert_called_once()
+        factory.return_value.close.assert_called_once()
+
+    def test_real_http_responses(self):
         for version, expected in (("v1", (200, "v1", "ok")), ("v3", (503, "v3", "http"))):
             manifest = Path(__file__).resolve().parents[1] / "releases" / f"{version}.json"
             with make_server("127.0.0.1", 0, manifest) as server:
                 worker = threading.Thread(target=server.serve_forever, daemon=True)
                 worker.start()
                 try:
-                    async def local(sock, address):
-                        self.assertEqual(address, ("127.0.0.1", 8080))
-                        return await connect(sock, ("127.0.0.1", server.server_port))
-
-                    with patch.object(loop, "sock_connect", side_effect=local), patch.object(load, "source_port", return_value=0):
-                        self.assertEqual(await load.request("127.0.0.1", 0), expected)
+                    item = load.Exchange(0, "startup", time.monotonic_ns())
+                    with socket.socket() as sock, patch.object(load, "source_port", return_value=0):
+                        item.connect(sock, server.server_address)
+                        result = None
+                        while result is None:
+                            select.select([] if item.outgoing else [sock],
+                                          [sock] if item.outgoing else [], [], 1)
+                            result = item.outcome(sock, time.monotonic_ns())
+                        self.assertEqual(result, expected)
                 finally:
-                    await asyncio.to_thread(server.shutdown)
+                    server.shutdown()
                     worker.join(timeout=3)
 
-    async def test_single_attempt_no_retry_or_redirect(self):
+    def test_single_attempt_no_retry_or_redirect(self):
         for status, body, outcome in (
             (503, b'{"version":"v3","status":"unhealthy"}', "http"),
             (302, b"", "http"),
@@ -99,24 +130,37 @@ class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(status=status, body=body):
                 head = f"HTTP/1.0 {status} Response\r\nContent-Length: {len(body)}\r\n\r\n"
-                result = await self.exchange(head.encode() + body)
+                result = self.exchange(head.encode() + body)
                 self.assertEqual(result[2], outcome)
 
-    async def exchange(self, reply):
-        loop = asyncio.get_running_loop()
-        with patch.object(load.socket, "socket") as factory, \
-                patch.object(loop, "sock_connect") as connect, \
-                patch.object(loop, "sock_sendall") as send, \
-                patch.object(loop, "sock_recv", side_effect=[reply[:6], reply[6:], b""]):
-            sock = factory.return_value.__enter__.return_value
-            result = await load.request("127.0.0.1", 11)
-            sock.bind.assert_called_once_with(("0.0.0.0", 4107))
-            connect.assert_awaited_once_with(sock, ("127.0.0.1", 8080))
-            send.assert_awaited_once_with(sock, load.REQUEST)
-            factory.return_value.__exit__.assert_called_once()
-            return result
+    def exchange(self, reply):
+        sock = Mock()
+        sock.connect.side_effect = BlockingIOError
+        sock.getsockopt.return_value = 0
+        sock.send.return_value = len(load.REQUEST)
+        sock.recv.side_effect = [reply[:6], BlockingIOError, reply[6:], b""]
+        item = load.Exchange(11, "promote", 0)
+        item.connect(sock, ("127.0.0.1", 8080))
+        self.assertIsNone(item.outcome(sock, 0))
+        self.assertIsNone(item.outcome(sock, 1))
+        result = item.outcome(sock, 2)
+        sock.bind.assert_called_once_with(("0.0.0.0", 4107))
+        sock.connect.assert_called_once_with(("127.0.0.1", 8080))
+        sock.send.assert_called_once_with(load.REQUEST)
+        return result
 
-    async def test_broken_http_frames_never_count_as_success(self):
+    def test_partial_writes_resume_without_repeating_the_request(self):
+        item = load.Exchange(1, "rollback", 0)
+        sock = Mock()
+        sock.getsockopt.return_value = 0
+        sock.send.side_effect = [7, BlockingIOError, len(load.REQUEST) - 7]
+        for now in range(3):
+            self.assertIsNone(item.outcome(sock, now))
+        self.assertEqual(item.outgoing, b"")
+        self.assertEqual([x.args[0] for x in sock.send.call_args_list],
+                         [load.REQUEST, load.REQUEST[7:], load.REQUEST[7:]])
+
+    def test_broken_http_frames_never_count_as_success(self):
         for reply in (
             b"malformed\r\n\r\n",
             b"HTTP/1.0 200 OK\r\nContent-Length: 5000\r\n\r\n",
@@ -124,11 +168,15 @@ class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
             b"HTTP/1.0 200 OK\r\nContent-Length: 1\r\n\r\nextra",
             b"HTTP/1.0 200 OK\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n",
         ):
-            self.assertNotEqual((await self.exchange(reply))[2], "ok")
+            self.assertNotEqual((self.exchange(reply))[2], "ok")
 
-    async def test_timeout_and_refused_connections_remain_visible(self):
-        for error, outcome in ((TimeoutError, "timeout"), (ConnectionRefusedError, "transport")):
-            with patch.object(asyncio.get_running_loop(), "sock_connect", side_effect=error) as connect, \
-                    patch.object(load, "source_port", return_value=0):
-                self.assertEqual(await load.request("127.0.0.1", 0), (0, "unknown", outcome))
-                connect.assert_awaited_once()
+    def test_timeout_and_refused_connections_remain_visible(self):
+        sock = Mock()
+        item = load.Exchange(0, "v1", 10)
+        self.assertEqual(item.outcome(sock, load.TIMEOUT_NS + 10), (0, "unknown", "timeout"))
+        sock.getsockopt.assert_not_called()
+        sock.getsockopt.return_value = 111
+        self.assertEqual(item.outcome(sock, 15), (0, "unknown", "transport"))
+        sock.send.assert_not_called()
+        sock.getsockopt.side_effect = TimeoutError
+        self.assertEqual(item.outcome(sock, 15), (0, "unknown", "timeout"))
