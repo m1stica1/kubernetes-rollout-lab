@@ -65,15 +65,18 @@ for version in v1 v2 v3; do
 done
 sed "s|rollout-lab:v1|$image:v1|g" manifests/workload.yaml > "$tmp/workload.yaml"
 k apply -f "$tmp/workload.yaml" -l rollout-stage=bootstrap
-# Reuse the client Pod manifest with a second identity and independent Pod IP.
-sed 's/^  name: client$/  name: client-b/' "$tmp/workload.yaml" | k apply -f - -l app=rollout-lab-client
-n wait --for=condition=Ready pod/client pod/client-b --timeout=90s
+# Reuse the bootstrap Pod spec. Each additional client gets its own Pod IP.
+names=$(python3 -c 'from scripts.continuous_load import CLIENTS; print(" ".join(CLIENTS))')
+read -r -a clients <<< "$names"
+for client in "${clients[@]:1}"; do
+  sed "s/^  name: client$/  name: $client/" "$tmp/workload.yaml" | k apply -f - -l app=rollout-lab-client
+done
+n wait --for=condition=Ready "${clients[@]/#/pod/}" --timeout=90s
 existing=$(n get deployment demo --ignore-not-found -o name)
 [[ -z "$existing" ]] || { echo "Deployment started before the load client" >&2; exit 1; }
 
 # Each client has its own phase marker. Traffic continues during kubectl calls.
 mkdir -p "$load_dir"
-clients=(client client-b)
 signal_phase() {
   local client pid status=0
   local -a signals=()
@@ -85,17 +88,25 @@ signal_phase() {
   return "$status"
 }
 phase() {
-  local name=$1 pattern i
+  local name=$1 pattern i index pending
   if [[ "$name" == startup ]]; then
     pattern='"event":"request","seq":0,'
   else
     signal_phase "$name"
     pattern="\"event\":\"phase\",\"phase\":\"$name\""
   fi
-  # Confirm both clients observed this boundary before changing the Deployment.
+  # Confirm every client observed this boundary before changing the Deployment.
   for ((i=0; i<150; i++)); do
-    if grep -Fq "$pattern" "$load_dir/client.jsonl" && grep -Fq "$pattern" "$load_dir/client-b.jsonl"; then return 0; fi
-    if [[ "$name" != stop ]]; then kill -0 "${load_pids[@]}" 2>/dev/null || break; fi
+    pending=0
+    for index in "${!clients[@]}"; do
+      if grep -Fq "$pattern" "$load_dir/${clients[index]}.jsonl"; then continue; fi
+      if [[ "$name" != stop ]] && ! kill -0 "${load_pids[index]}" 2>/dev/null; then
+        echo "${clients[index]} exited before acknowledging $name" >&2
+        return 1
+      fi
+      pending=1
+    done
+    if (( ! pending )); then return 0; fi
     sleep 0.1
   done
   echo "Missing load client acknowledgement for $name" >&2

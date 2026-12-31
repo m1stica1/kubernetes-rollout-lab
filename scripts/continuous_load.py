@@ -8,7 +8,7 @@ import socket
 import time
 
 PHASE = Path("/control/phase")
-CLIENTS = ("client", "client-b")
+CLIENTS = ("client", "client-b", "client-c", "client-d")
 CLIENT_RPS = 500
 RPS = CLIENT_RPS * len(CLIENTS)
 PERIOD_NS = 1_000_000_000 // CLIENT_RPS
@@ -108,7 +108,7 @@ async def run():
              elapsed_us=elapsed, http=code, version=version, outcome=outcome)
 
     deadline = start
-    # Both Pods use the single kind node's monotonic clock.
+    # All clients use the single kind node's monotonic clock.
     emit(event="phase", phase=phase, us=0, target_rps=CLIENT_RPS,
          client=socket.gethostname(), origin_us=start // 1000)
     async with asyncio.TaskGroup() as group:

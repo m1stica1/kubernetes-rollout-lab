@@ -10,7 +10,8 @@ from scripts import continuous_load as load
 
 class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
     def test_rate_and_capacity_for_one_second_of_pending_connections(self):
-        self.assertEqual(load.RPS, 1000)
+        self.assertEqual(load.RPS, 2000)
+        self.assertEqual(len(set(load.CLIENTS)), 4)
         self.assertEqual(load.CLIENT_RPS, 500)
         self.assertEqual(load.PERIOD_NS, 2_000_000)
         self.assertGreater(load.MAX_IN_FLIGHT, load.CLIENT_RPS)
