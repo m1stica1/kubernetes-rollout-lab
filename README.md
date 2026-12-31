@@ -87,11 +87,15 @@ All **28 tests** passed on Windows with Python 3.12.16 and PyYAML 6.0.3. `bash -
 
 ### GitHub Actions
 
+<!-- ci:results:start -->
+
 [Run #3](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52915004951) **passed** on 2026-12-31 UTC at commit [`ce00a47`](https://github.com/m1stica1/kubernetes-rollout-lab/commit/ce00a47cd76af45cc38ebd8a0d1507211c3c1413). [Workflow](.github/workflows/checks.yml)
 
 `actions/checkout` v7.0.1 and `actions/setup-python` v7.1.0 ran on **Node.js 24**. The job log contained no Node.js 20 deprecation warnings.
 
 The manually triggered [Ubuntu 26.04 job](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52915004951/job/163821284522) passed `bash -n scripts/rollout.sh` and **all 28 tests** with Python 3.12.16 and PyYAML 6.0.3. The tests use loopback HTTP and Kubernetes API fixtures. The four rollout phases below ran separately in a local kind cluster.
+
+<!-- ci:results:end -->
 
 <a name="acceptance-scenario"></a>
 
