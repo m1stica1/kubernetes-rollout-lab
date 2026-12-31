@@ -87,11 +87,22 @@ def analyze(records):
         if len(rows) * 1_000_000 < MIN_RPS * stop:
             failures.append("Request rate below 95% of target")
 
-        cold = next((i for i, r in enumerate(rows)
-                     if r["phase"] in ("startup", "v1") and accepted(r)), len(rows))
-        if cold == len(rows):
+        # A connection opened during startup may complete long after a newer one.
+        # Select the first reply by completion time, then count its request and
+        # every subsequent start, including any overlapping timeouts.
+        first_reply, cold = min(
+            ((r["us"] + r["elapsed_us"], i) for i, r in enumerate(rows)
+             if r["phase"] in ("startup", "v1") and accepted(r)),
+            default=(None, len(rows)),
+        )
+        if first_reply is None:
             failures.append("No successful v1 baseline")
-        if any(r["outcome"] not in ("transport", "timeout") or r["http"] != 0 for r in rows[:cold]):
+        elif first_reply >= bounds["promote"][0]:
+            failures.append("No healthy v1 response before promotion")
+        cold_valid = sum(accepted(r) for r in rows[:cold])
+        cold_unanswered = sum(r["outcome"] in ("transport", "timeout") and r["http"] == 0
+                              for r in rows[:cold])
+        if cold_valid + cold_unanswered != cold:
             failures.append("Unexpected response before the first healthy v1")
         live = rows[cold:]
         first = live[0]["us"] if live else None
@@ -101,7 +112,9 @@ def analyze(records):
         report.update(total=len(rows), cold=cold, max_gap_ms=milliseconds(gap),
                       actual_rps=round(len(rows) * 1_000_000 / stop, 2),
                       serving_rps=round(len(live) * 1_000_000 / serving_us, 2) if live else 0,
-                      first_v1_ms=milliseconds(first) if live else None,
+                      cold_valid=cold_valid, cold_unanswered=cold_unanswered,
+                      first_v1_ms=milliseconds(first_reply) if live else None,
+                      first_v1_seq=live[0]["seq"] if live else None,
                       duration_ms=milliseconds(serving_us),
                       phases={}, **stats(live))
         for phase, (begin, end) in bounds.items():
@@ -131,7 +144,8 @@ def markdown(report):
         lines += [
             f"Target {RPS} requests/s, observed {report['actual_rps']:.2f} overall "
             f"and {report['serving_rps']:.2f} from the first valid v1. "
-            f"{report['cold']} cold-start attempts preceded the first healthy v1. "
+            f"Of {report['cold']} earlier starts, {report['cold_unanswered']} had no HTTP response "
+            f"and {report['cold_valid']} returned healthy v1 later. "
             f"Longest request start gap: {report['max_gap_ms']} ms.",
             "",
             "| Phase | Requests/s | Cold | Valid / measured | Errors | p95 (ms) |",

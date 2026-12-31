@@ -36,7 +36,7 @@ The [client](scripts/continuous_load.py) targets **100 requests per second**. It
 
 | Phase | Expected Service response |
 | --- | --- |
-| Cold start | Record connection failures separately until the first valid v1. Any HTTP error fails the trial. |
+| Cold start | Record earlier attempts separately, including late successful replies and connections without an HTTP response. Any HTTP error fails the trial. |
 | Initial deployment and v1 baseline | HTTP 200, healthy v1 |
 | Rolling update | Healthy v1 or v2 while the replicas change |
 | Stable v2 and failed v3 | Healthy v2 only, including the wait for the progress deadline |
@@ -44,7 +44,7 @@ The [client](scripts/continuous_load.py) targets **100 requests per second**. It
 
 The runner signals each transition through a small client-only volume and waits for acknowledgement before changing the Deployment. All request starts and phase boundaries use the same monotonic clock. New replicas must stay ready for two seconds. A five-second `preStop` delay lets terminating Pods finish serving while routing updates propagate.
 
-The [analyzer](scripts/analyze_load.py) requires HTTP 200 and the expected JSON for every request starting with the first valid v1. Unexpected HTTP responses during cold start, missing requests or phases, and gaps over 250 ms between request starts also fail the job.
+The [analyzer](scripts/analyze_load.py) finds the first healthy v1 response by completion time. The measured interval starts when that request was sent. It includes that request and every later start, even if responses arrive out of order. Every measured request must return HTTP 200 and the expected JSON. Unexpected HTTP responses during cold start, missing requests or phases, and gaps over 250 ms between request starts also fail the job.
 
 The minimum accepted rate is 95 requests/s across the whole run and from the first valid v1 onward. Each phase must also reach 95 requests/s, allowing one request for a boundary that falls between two starts. The report shows observed rates, cold-start attempts, per-phase counts, response versions, p95 latency and the longest gap between request starts.
 

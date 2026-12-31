@@ -42,6 +42,25 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(report["p95_ms"], 7)
         self.assertEqual(report["max_gap_ms"], 10)
 
+    def test_first_completed_v1_sets_the_boundary_even_when_an_older_start_succeeds(self):
+        rows = stream()
+        rows[1].update(http=200, version="v1", outcome="ok", elapsed_us=100_000)
+        rows[2].update(http=0, version="unknown", outcome="timeout", elapsed_us=1_000_000)
+        report = analyze(rows)
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual((report["first_v1_seq"], report["first_v1_ms"]), (2, 27))
+        self.assertEqual((report["cold_valid"], report["cold_unanswered"]), (1, 1))
+        self.assertEqual((report["measured"], report["valid"]), (68, 68))
+        rows[4].update(http=0, outcome="timeout")
+        self.assertEqual(analyze(rows)["errors"], 1)
+
+    def test_no_healthy_reply_before_promotion(self):
+        rows = stream()
+        for r in rows:
+            if r.get("phase") in ("startup", "v1") and r["event"] == "request":
+                r["elapsed_us"] = 300_000
+        self.assertIn("No healthy v1 response before promotion", analyze(rows)["failures"])
+
     def test_failures_after_readiness_are_never_excused(self):
         for phase in ALLOWED:
             for change in (dict(outcome="timeout", http=0), dict(http=503), dict(outcome="invalid"),
