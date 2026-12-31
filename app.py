@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from io import BytesIO
 import json
+import signal
 import socket
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -124,6 +125,12 @@ def main():
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--manifest", default="release.json")
     args = parser.parse_args()
+    # As PID 1 in the Pod, explicitly handle SIGTERM after preStop has drained
+    # Service routing. The context manager waits for remaining worker requests.
+    def terminate(*_):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, terminate)
     with make_server(args.host, args.port, args.manifest) as server:
         print(f"Listening on {args.host}:{server.server_port}", flush=True)
         server.serve_forever()

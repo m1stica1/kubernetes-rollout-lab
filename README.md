@@ -54,13 +54,15 @@ The runner creates the namespace, Service and ten client Pods first. It waits fo
 | Rolling update | Healthy v1 or v2 while the replicas change |
 | Endpoint transition (`drain`) | Track healthy v1 and v2 separately after Deployment completion. Require v2 traffic while the last v1 Pods retire. |
 | Stable v2 and failed v3 | Healthy v2 only, including the wait for the progress deadline |
-| Undo and recovery | Healthy v2 throughout rollback and after the image check |
+| Undo and recovery | Healthy v2 throughout rollback, v3 removal and the final routing check |
 
 The runner sends phase changes over the existing `kubectl exec -i` connections and waits for all ten acknowledgements before changing the Deployment. This avoids starting ten extra processes on each transition. The [merge script](scripts/merge_load.py) checks each stream independently and aligns request starts on the single kind node's monotonic clock. Each phase begins at the earliest client marker. Recording ends at the last stop marker. The merged stream preserves each client's identity and sequence number. This method requires all ten Pods to share the same node clock.
 
 New replicas must stay ready for two seconds. A five-second `preStop` delay lets terminating Pods finish serving while routing updates propagate. In [run #22](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52934069907), 24 requests still reached v1 within 36 ms of the Deployment completion marker. The runner now records this transition as a separate phase. Stable v2 begins only after the old Pods have gone and the ready EndpointSlice addresses match two running v2 Pods by UID and IP. No request is discarded during the transition. A v1 response after this check fails the job.
 
 The [analyzer](scripts/analyze_load.py) finds the first healthy v1 response by completion time. The measured interval starts when that request was sent. It includes that request and every later start, even if responses arrive out of order. Every measured request must return HTTP 200 and the expected JSON. Unexpected HTTP responses during cold start, missing requests or phases, and gaps over 250 ms between request starts also fail the job.
+
+In [run #27](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52953394919), all measured requests succeeded, but the 0.54-second rollback phase fell below the rate threshold. The runner now verifies the rollback through actual v3 Pod deletion and checks both v2 endpoints again before declaring recovery. It also logs the shorter `undo` and `rollout status` interval on the Linux runner's monotonic clock. The web process handles SIGTERM after the five-second drain so the kubelet can remove the Pod without waiting for a forced stop.
 
 CI requires at least 4,750 requests/s combined and 475 requests/s per client (95% of target) over the whole run and from the first valid v1 onward. The same thresholds apply per phase, allowing one request at a phase boundary. The report calculates throughput from counts and elapsed time and p95 from individual latencies across all ten clients.
 
