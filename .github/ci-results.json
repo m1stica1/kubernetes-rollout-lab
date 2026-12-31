@@ -1,0 +1,25 @@
+{
+  "actions": {
+    "checkout": "7.0.1",
+    "setup-python": "7.1.0"
+  },
+  "attempt": 1,
+  "date": "2026-12-31",
+  "jobs": {
+    "unit-and-manifest": 163821284522
+  },
+  "metrics": {
+    "python": "3.12.16",
+    "tests": 28,
+    "ubuntu": "26.04",
+    "yaml": "6.0.3"
+  },
+  "node20_warning": false,
+  "node24": true,
+  "number": 3,
+  "repo": "kubernetes-rollout-lab",
+  "run": 52915004951,
+  "schema": 1,
+  "sha": "ce00a47cd76af45cc38ebd8a0d1507211c3c1413",
+  "workflow": "checks.yml"
+}
