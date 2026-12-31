@@ -50,12 +50,13 @@ The runner creates the namespace, Service and four client Pods first. It waits f
 | Cold start | Record earlier attempts separately, including late successful replies and connections without an HTTP response. Any HTTP error fails the trial. |
 | Initial deployment and v1 baseline | HTTP 200, healthy v1 |
 | Rolling update | Healthy v1 or v2 while the replicas change |
+| Endpoint transition (`drain`) | Track healthy v1 and v2 separately after Deployment completion. Require v2 traffic while the last v1 Pods retire. |
 | Stable v2 and failed v3 | Healthy v2 only, including the wait for the progress deadline |
 | Undo and recovery | Healthy v2 throughout rollback and after the image check |
 
 The runner sends phase changes over the existing `kubectl exec -i` connections and waits for all four acknowledgements before changing the Deployment. This avoids starting four extra processes on each transition. The [merge script](scripts/merge_load.py) checks each stream independently and aligns request starts on the single kind node's monotonic clock. Each phase begins at the earliest client marker. Recording ends at the last stop marker. The merged stream preserves each client's identity and sequence number. This method requires all four Pods to share the same node clock.
 
-New replicas must stay ready for two seconds. A five-second `preStop` delay lets terminating Pods finish serving while routing updates propagate.
+New replicas must stay ready for two seconds. A five-second `preStop` delay lets terminating Pods finish serving while routing updates propagate. In [run #22](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52934069907), 24 requests still reached v1 within 36 ms of the Deployment completion marker. The runner now records this transition as a separate phase. Stable v2 begins only after the old Pods have gone and the ready EndpointSlice addresses match two running v2 Pods by UID and IP. No request is discarded during the transition. A v1 response after this check fails the job.
 
 The [analyzer](scripts/analyze_load.py) finds the first healthy v1 response by completion time. The measured interval starts when that request was sent. It includes that request and every later start, even if responses arrive out of order. Every measured request must return HTTP 200 and the expected JSON. Unexpected HTTP responses during cold start, missing requests or phases, and gaps over 250 ms between request starts also fail the job.
 

@@ -126,6 +126,26 @@ probe v1
 phase promote
 n set image deployment/demo "web=$image:v2"
 n rollout status deployment/demo --timeout=90s
+# Rollout status can precede the removal of terminating v1 Pods. Keep sending
+# traffic and record the routing transition until the Service is verified.
+phase drain
+for ((i=0; i<80; i++)); do
+  n get pods -l app=rollout-demo -o json > "$tmp/pods.json"
+  n get endpointslices -l kubernetes.io/service-name=demo -o json > "$tmp/slices.json"
+  if python3 - "$tmp/pods.json" "$tmp/slices.json" "$image:v2" <<'PY'
+import json, sys
+from scripts.check_candidate import validate_promotion
+with open(sys.argv[1]) as pods, open(sys.argv[2]) as slices:
+    try:
+        validate_promotion(json.load(pods), json.load(slices), sys.argv[3], 2)
+    except ValueError as exc:
+        sys.exit(str(exc))
+PY
+  then break; fi
+  sleep 0.25
+done
+(( i < 80 )) || { echo "Service never converged on two ready v2 endpoints" >&2; exit 1; }
+echo 'Verified v1 Pods drained and Service has two ready v2 endpoints'
 phase v2
 probe v2
 phase rejected

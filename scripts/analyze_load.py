@@ -13,7 +13,7 @@ else:
 
 MAX_GAP_US = 250_000
 ALLOWED = {
-    "startup": ("v1",), "v1": ("v1",), "promote": ("v1", "v2"),
+    "startup": ("v1",), "v1": ("v1",), "promote": ("v1", "v2"), "drain": ("v1", "v2"),
     "v2": ("v2",), "rejected": ("v2",), "rollback": ("v2",), "restored": ("v2",),
 }
 
@@ -131,6 +131,8 @@ def analyze(records, *, target_rps=RPS):
                 failures.append(f"{phase} request rate below 95% of target")
             if summary["errors"]:
                 failures.append(f"{phase} had {summary['errors']} failed or unexpected responses")
+            if phase == "drain" and "v2" not in summary["versions"]:
+                failures.append("No v2 responses during endpoint transition")
     except (ValueError, KeyError, TypeError, OSError) as exc:
         failures.append(f"Invalid load stream ({exc})")
     if not failures:
@@ -148,11 +150,12 @@ def markdown(report):
             f"and {report['cold_valid']} returned healthy v1 later. "
             f"Longest request start gap: {report['max_gap_ms']} ms.",
             "",
-            "| Phase | Requests/s | Cold | Valid / measured | Errors | p95 (ms) |",
-            "| --- | ---: | ---: | ---: | ---: | ---: |",
+            "| Phase | Requests/s | Cold | Valid / measured | v1 | v2 | Errors | p95 (ms) |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
         for phase, s in [*report["phases"].items(), ("All", report)]:
             lines.append(f"| {phase} | {s['actual_rps']:.2f} | {s['cold']} | {s['valid']}/{s['measured']} "
+                         f"| {s['versions'].get('v1', 0)} | {s['versions'].get('v2', 0)} "
                          f"| {s['errors']} | {s['p95_ms'] or '—'} |")
     lines.extend(f"- {reason}" for reason in report["failures"])
     return "\n".join(lines) + "\n"

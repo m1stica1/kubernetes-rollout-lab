@@ -27,6 +27,11 @@ def validate(pods, slices, bad_image, good_image, replicas):
         raise ValueError("expected exactly one Running but unready v3 web pod")
     candidate = bad[0]
     candidate_ip = str(ipaddress.ip_address(candidate["status"]["podIP"]))
+    validate_ready(live, slices, good_image, replicas, candidate)
+    return candidate_ip
+
+
+def validate_ready(live, slices, good_image, replicas, candidate=None):
     good = [p for p in live if web_image(p) == good_image and running(p, True)]
     good_by_uid = {p["metadata"]["uid"]: p for p in good}
     if len(good_by_uid) < replicas:
@@ -34,8 +39,11 @@ def validate(pods, slices, bad_image, good_image, replicas):
 
     # The API selector scopes slices to this Service. Treat absent/unknown ready
     # as potentially routable (per EndpointSlice semantics), not as excluded.
-    candidate_uid = candidate["metadata"]["uid"]
-    candidate_ips = {candidate_ip} | {p["ip"] for p in candidate["status"].get("podIPs", [])}
+    candidate_uid = candidate["metadata"]["uid"] if candidate else None
+    candidate_ips = set()
+    if candidate:
+        candidate_ips.add(candidate["status"]["podIP"])
+        candidate_ips.update(p["ip"] for p in candidate["status"].get("podIPs", []))
     ready_uids = set()
     for item in slices["items"]:
         if item["metadata"]["labels"].get("kubernetes.io/service-name") != "demo":
@@ -44,7 +52,7 @@ def validate(pods, slices, bad_image, good_image, replicas):
             if endpoint.get("conditions", {}).get("ready") is False:
                 continue
             uid = endpoint.get("targetRef", {}).get("uid")
-            if uid == candidate_uid or candidate_ips.intersection(endpoint.get("addresses", [])):
+            if candidate and (uid == candidate_uid or candidate_ips.intersection(endpoint.get("addresses", []))):
                 raise ValueError("v3 candidate has a potentially ready endpoint")
             if uid not in good_by_uid or endpoint.get("conditions", {}).get("ready") is not True:
                 raise ValueError("ready endpoint is not proven to be a Ready v2 pod")
@@ -55,7 +63,13 @@ def validate(pods, slices, bad_image, good_image, replicas):
             ready_uids.add(uid)
     if len(ready_uids) < replicas:
         raise ValueError("insufficient distinct, explicitly ready v2 endpoints")
-    return candidate_ip
+
+
+def validate_promotion(pods, slices, good_image, replicas):
+    current = pods["items"]
+    if len(current) != replicas or any(p["metadata"].get("deletionTimestamp") for p in current):
+        raise ValueError("the previous generation has not drained")
+    validate_ready(current, slices, good_image, replicas)
 
 
 if __name__ == "__main__":

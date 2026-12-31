@@ -33,9 +33,9 @@ class LoadTests(unittest.TestCase):
         rows.insert(-1, rows.pop(1))  # The first attempt finishes last.
         report = analyze(rows)
         self.assertEqual(report["status"], "passed")
-        self.assertEqual((report["cold"], report["measured"], report["errors"]), (1, 69, 0))
+        self.assertEqual((report["cold"], report["measured"], report["errors"]), (1, 79, 0))
         self.assertEqual(report["phases"]["promote"]["versions"], {"v1": 5, "v2": 5})
-        self.assertEqual(report["duration_ms"], 35)
+        self.assertEqual(report["duration_ms"], 40)
         self.assertEqual(report["target_rps"], 2000)
         self.assertEqual(report["serving_rps"], 2000)
         self.assertEqual(report["phases"]["rollback"]["actual_rps"], 2000)
@@ -50,7 +50,7 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(report["status"], "passed")
         self.assertEqual((report["first_v1_seq"], report["first_v1_ms"]), (2, 8))
         self.assertEqual((report["cold_valid"], report["cold_unanswered"]), (1, 1))
-        self.assertEqual((report["measured"], report["valid"]), (68, 68))
+        self.assertEqual((report["measured"], report["valid"]), (78, 78))
         rows[4].update(http=0, outcome="timeout")
         self.assertEqual(analyze(rows)["errors"], 1)
 
@@ -72,6 +72,17 @@ class LoadTests(unittest.TestCase):
                     report = analyze(rows)
                     self.assertEqual(report["status"], "failed")
                     self.assertEqual(report["phases"][phase]["errors"], 1)
+
+    def test_drain_tracks_old_replies_and_requires_v2(self):
+        rows = stream()
+        drain = [r for r in rows if r.get("phase") == "drain" and r["event"] == "request"]
+        drain[0]["version"] = "v1"
+        report = analyze(rows)
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["phases"]["drain"]["versions"], {"v1": 1, "v2": 9})
+        for r in drain:
+            r["version"] = "v1"
+        self.assertEqual(analyze(rows)["status"], "failed")
 
     def test_v1_is_rejected_after_promotion_to_v2(self):
         for phase in ("v2", "rejected", "rollback", "restored"):
@@ -131,7 +142,7 @@ class LoadTests(unittest.TestCase):
     def test_slow_phase_cannot_hide_behind_a_passing_average(self):
         rows = stream()
         for row in rows[:-1]:
-            if row["us"] >= 30_000:
+            if row["us"] >= 35_000:
                 row["us"] += 1_250
         report = analyze(rows)
         self.assertGreater(report["serving_rps"], 1900)
@@ -151,8 +162,8 @@ class LoadTests(unittest.TestCase):
             src.write_text("".join(json.dumps(r) + "\n" for r in stream()), encoding="utf-8")
             with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(md)), redirect_stdout(io.StringIO()) as out:
                 main(src, dst)
-                self.assertEqual(out.getvalue(), "PASS: continuous load 2000 rps, 69/69 valid, 0 errors, "
-                                 "35 ms, p95 7 ms, max gap 1 ms, cold 1/70, actual 2000.00 rps\n")
+                self.assertEqual(out.getvalue(), "PASS: continuous load 2000 rps, 79/79 valid, 0 errors, "
+                                 "40 ms, p95 7 ms, max gap 1 ms, cold 1/80, actual 2000.00 rps\n")
                 self.assertIn("| rollback | 2000.00 |", md.read_text(encoding="utf-8"))
                 src.write_text("truncated", encoding="utf-8")
                 with self.assertRaises(SystemExit):

@@ -35,14 +35,14 @@ class MergeTests(unittest.TestCase):
         records = merge(self.streams)
         report = analyze(records)
         self.assertEqual(report["status"], "passed")
-        self.assertEqual(report["valid"], 560)
+        self.assertEqual(report["valid"], 640)
         self.assertEqual(report["target_rps"], 2000)
-        self.assertEqual(report["actual_rps"], round(560 / 0.2815, 2))
+        self.assertEqual(report["actual_rps"], round(640 / 0.3215, 2))
         self.assertEqual(report["phases"]["rollback"]["actual_rps"], 2000)
         self.assertEqual(report["phases"]["promote"]["versions"], {"v1": 40, "v2": 40})
         self.assertEqual([r["us"] for r in records if r["event"] == "request"],
-                         list(range(0, 280_000, 500)))
-        self.assertEqual((records[-3]["client"], records[-3]["client_seq"]), ("client-d", 139))
+                         list(range(0, 320_000, 500)))
+        self.assertEqual((records[-3]["client"], records[-3]["client_seq"]), ("client-d", 159))
 
     def test_tied_starts_belong_to_the_new_phase(self):
         for rows in self.streams.values():
