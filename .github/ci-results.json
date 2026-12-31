@@ -6,20 +6,25 @@
   "attempt": 1,
   "date": "2026-12-31",
   "jobs": {
-    "unit-and-manifest": 163838134060
+    "kind-rollout": 163843427220,
+    "unit-and-manifest": 163843327572
   },
   "metrics": {
+    "kind": "0.33.0",
+    "kubectl": "1.37.0",
+    "kubernetes": "1.37.0",
     "python": "3.12.16",
+    "samples": 12,
     "tests": 28,
     "ubuntu": "26.04",
     "yaml": "6.0.3"
   },
   "node20_warning": false,
   "node24": true,
-  "number": 5,
+  "number": 7,
   "repo": "kubernetes-rollout-lab",
-  "run": 52920184690,
+  "run": 52921764224,
   "schema": 1,
-  "sha": "963a9605e3244b1c396a0d3e5ee162c24fc48e9d",
+  "sha": "6eb18771c4a06a6c052dc9a60d897d97345f578a",
   "workflow": "checks.yml"
 }

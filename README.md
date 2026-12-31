@@ -96,11 +96,15 @@ The job summary and the `kind-rollout` artifact record versions, Service samples
 
 <!-- ci:results:start -->
 
-[Run #5](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52920184690) **passed** on 2026-12-31 UTC at commit [`963a960`](https://github.com/m1stica1/kubernetes-rollout-lab/commit/963a9605e3244b1c396a0d3e5ee162c24fc48e9d). [Workflow](.github/workflows/checks.yml)
+[Run #7](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52921764224) **passed** on 2026-12-31 UTC at commit [`6eb1877`](https://github.com/m1stica1/kubernetes-rollout-lab/commit/6eb18771c4a06a6c052dc9a60d897d97345f578a). [Workflow](.github/workflows/checks.yml)
 
-`actions/checkout` v7.0.1 and `actions/setup-python` v7.1.0 ran on **Node.js 24**. The job log contained no Node.js 20 deprecation warnings.
+`actions/checkout` v7.0.1 and `actions/setup-python` v7.1.0 ran on **Node.js 24**. The job logs contained no Node.js 20 deprecation warnings.
 
-The [Ubuntu 26.04 job](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52920184690/job/163838134060) passed `bash -n scripts/rollout.sh` and **all 28 tests** with Python 3.12.16 and PyYAML 6.0.3. The tests use loopback HTTP and Kubernetes API fixtures. The four rollout phases below ran separately in a local kind cluster.
+The [Ubuntu 26.04 job](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52921764224/job/163843327572) passed `bash -n scripts/rollout.sh` and **all 28 tests** with Python 3.12.16 and PyYAML 6.0.3. The tests use loopback HTTP and Kubernetes API fixtures.
+
+The [live rollout job](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52921764224/job/163843427220) ran Kubernetes 1.37.0 with kind 0.33.0 and kubectl 1.37.0. **48/48 Service requests** returned the expected version (12 per phase, in order v1 → v2 → v2 → v2).
+
+The running v3 Pod returned **HTTP 503** on `/healthz` and stayed out of the ready endpoints. Both v2 replicas remained available. After `ProgressDeadlineExceeded`, the script explicitly rolled back to v2 and verified removal of the cluster, temporary kubeconfig and image tags.
 
 <!-- ci:results:end -->
 
