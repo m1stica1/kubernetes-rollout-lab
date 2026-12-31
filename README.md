@@ -34,6 +34,8 @@ The [workload manifest](manifests/workload.yaml) gives the Deployment two replic
 
 The [client](scripts/continuous_load.py) targets **500 requests per second**. It resolves the Service name once and opens a fresh TCP connection to the ClusterIP every 2 ms. Each HTTP exchange has a one-second deadline and no retries. The asynchronous client allows up to 640 requests in flight to cover cold start. It records actual start times and limits catch-up after scheduling delays.
 
+The [HTTP server](app.py) queues up to 128 pending connections to absorb short stalls. To limit reuse of existing Service connection tracking entries, the load client cycles through 50,000 source ports (4096–54095). At the target rate, a port is reused after 100 seconds. Only the client Pod sets its automatic port range to 54096–65535 so independent probes stay outside this pool.
+
 The runner creates the namespace, Service and client first, waits for the first attempt, then deploys v1. Traffic continues through the final image check after rollback. The direct v3 health probe and the four sets of 12 checks are separate from this stream.
 
 | Phase | Expected Service response |

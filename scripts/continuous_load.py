@@ -13,6 +13,10 @@ PERIOD_NS = 1_000_000_000 // RPS
 # A full second of attempts can be waiting for connections during cold start.
 MAX_IN_FLIGHT = 640
 MAX_SECONDS = 600
+# Keep the same client/Service tuple from recurring across a normal rollout.
+# The client Pod reserves higher ports for independently scheduled probes.
+FIRST_PORT = 4096
+PORT_COUNT = 50_000
 SERVICE = "demo.rollout-lab.svc.cluster.local"
 REQUEST = (f"GET /version HTTP/1.0\r\nHost: {SERVICE}:8080\r\nConnection: close\r\n\r\n").encode()
 
@@ -32,13 +36,19 @@ def classify(code, body):
     return code, version, "ok"
 
 
-async def request(cluster_ip):
+def source_port(seq):
+    return FIRST_PORT + seq % PORT_COUNT
+
+
+async def request(cluster_ip, seq):
     """One bounded HTTP/1.0 exchange with the lab Service. Never retry or follow redirects."""
     writer = None
     code = 0
     try:
         async with asyncio.timeout(1):
-            reader, writer = await asyncio.open_connection(cluster_ip, 8080, limit=16384)
+            reader, writer = await asyncio.open_connection(
+                cluster_ip, 8080, local_addr=("0.0.0.0", source_port(seq)), limit=16384
+            )
             writer.write(REQUEST)
             await writer.drain()
             head = await reader.readuntil(b"\r\n\r\n")
@@ -90,7 +100,7 @@ async def run():
         seq, label = count, phase
         count += 1
         sent = time.monotonic_ns()
-        code, version, outcome = await request(cluster_ip)
+        code, version, outcome = await request(cluster_ip, seq)
         elapsed = (time.monotonic_ns() - sent) // 1000
         emit(event="request", seq=seq, phase=label, us=(sent - start) // 1000,
              elapsed_us=elapsed, http=code, version=version, outcome=outcome)

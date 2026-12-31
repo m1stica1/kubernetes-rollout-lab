@@ -14,6 +14,11 @@ class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(load.PERIOD_NS, 2_000_000)
         self.assertGreater(load.MAX_IN_FLIGHT, load.RPS)
 
+    def test_source_ports_stay_distinct_for_100_seconds(self):
+        ports = [load.source_port(i) for i in range(100 * load.RPS)]
+        self.assertEqual(len(set(ports)), 50_000)
+        self.assertEqual(load.source_port(len(ports)), ports[0])
+
     def test_pacing_recovers_small_delays_and_bounds_backlog(self):
         self.assertEqual(load.next_deadline(0, 100_000), 2_000_000)
         self.assertEqual(load.next_deadline(0, 3_000_000), 2_000_000)
@@ -29,10 +34,11 @@ class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
                 try:
                     async def local(host, port, **kwargs):
                         self.assertEqual((host, port), ("127.0.0.1", 8080))
+                        self.assertEqual(kwargs.pop("local_addr"), ("0.0.0.0", 4096))
                         return await connect(host, server.server_port, **kwargs)
 
                     with patch.object(load.asyncio, "open_connection", side_effect=local):
-                        self.assertEqual(await load.request("127.0.0.1"), expected)
+                        self.assertEqual(await load.request("127.0.0.1", 0), expected)
                 finally:
                     await asyncio.to_thread(server.shutdown)
                     worker.join(timeout=3)
@@ -57,8 +63,9 @@ class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
         reader.feed_eof()
         writer = Mock(drain=AsyncMock())
         with patch.object(load.asyncio, "open_connection", return_value=(reader, writer)) as connect:
-            result = await load.request("127.0.0.1")
-            connect.assert_awaited_once_with("127.0.0.1", 8080, limit=16384)
+            result = await load.request("127.0.0.1", 11)
+            connect.assert_awaited_once_with("127.0.0.1", 8080, limit=16384,
+                                             local_addr=("0.0.0.0", 4107))
             writer.write.assert_called_once_with(load.REQUEST)
             writer.close.assert_called_once()
             return result
@@ -75,5 +82,5 @@ class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
     async def test_timeout_and_refused_connections_remain_visible(self):
         for error, outcome in ((TimeoutError, "timeout"), (ConnectionRefusedError, "transport")):
             with patch.object(load.asyncio, "open_connection", side_effect=error) as connect:
-                self.assertEqual(await load.request("127.0.0.1"), (0, "unknown", outcome))
+                self.assertEqual(await load.request("127.0.0.1", 0), (0, "unknown", outcome))
                 connect.assert_awaited_once()
