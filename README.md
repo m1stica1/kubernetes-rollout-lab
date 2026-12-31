@@ -12,7 +12,7 @@ What happens when a new Pod starts but fails its readiness probe? This AI-assist
 
 ```mermaid
 flowchart LR
-    C["In-cluster test client"] -->|GET /version · 100 requests/s| S["ClusterIP Service"]
+    C["In-cluster test client"] -->|GET /version · 500 requests/s| S["ClusterIP Service"]
     S --> A["Ready v2 Pod"]
     S --> B["Ready v2 Pod"]
     C -.->|Direct GET /healthz| X["Unready v3 Pod · HTTP 503"]
@@ -32,7 +32,9 @@ The [workload manifest](manifests/workload.yaml) gives the Deployment two replic
 
 ## Continuous load
 
-The [client](scripts/continuous_load.py) targets **100 requests per second**. It schedules a fresh connection every 10 ms, with a one-second socket timeout and no retries. Up to 128 requests can be in flight while connections wait during cold start. The runner creates the namespace, Service and client first, waits for the first attempt, then deploys v1. Traffic continues through the final image check after rollback. The direct v3 health probe and the four sets of 12 checks are separate from this stream.
+The [client](scripts/continuous_load.py) targets **500 requests per second**. It resolves the Service name once and opens a fresh TCP connection to the ClusterIP every 2 ms. Each HTTP exchange has a one-second deadline and no retries. The asynchronous client allows up to 640 requests in flight to cover cold start. It records actual start times and limits catch-up after scheduling delays.
+
+The runner creates the namespace, Service and client first, waits for the first attempt, then deploys v1. Traffic continues through the final image check after rollback. The direct v3 health probe and the four sets of 12 checks are separate from this stream.
 
 | Phase | Expected Service response |
 | --- | --- |
@@ -46,7 +48,7 @@ The runner signals each transition through a small client-only volume and waits 
 
 The [analyzer](scripts/analyze_load.py) finds the first healthy v1 response by completion time. The measured interval starts when that request was sent. It includes that request and every later start, even if responses arrive out of order. Every measured request must return HTTP 200 and the expected JSON. Unexpected HTTP responses during cold start, missing requests or phases, and gaps over 250 ms between request starts also fail the job.
 
-The minimum accepted rate is 95 requests/s across the whole run and from the first valid v1 onward. Each phase must also reach 95 requests/s, allowing one request for a boundary that falls between two starts. The report shows observed rates, cold-start attempts, per-phase counts, response versions, p95 latency and the longest gap between request starts.
+The minimum accepted rate is 475 requests/s (95% of the target) across the whole run and from the first valid v1 onward. Each phase must also reach 475 requests/s, allowing one request for a boundary that falls between two starts. The report shows observed rates, cold-start attempts, per-phase counts, response versions, p95 latency and the longest gap between request starts.
 
 ## Quick start
 
