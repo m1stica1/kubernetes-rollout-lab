@@ -1,4 +1,4 @@
-name: Local lab checks
+name: Kubernetes rollout checks
 
 on:
   push:
@@ -23,3 +23,49 @@ jobs:
       - run: python -m pip install -r requirements-test.txt
       - run: bash -n scripts/rollout.sh
       - run: python -m unittest discover -s tests -v
+
+  kind-rollout:
+    needs: unit-and-manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      KIND_EXPERIMENTAL_PROVIDER: docker
+      KIND_NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install verified kind and kubectl binaries
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/lab-bin"
+          cd "$RUNNER_TEMP/lab-bin"
+          curl -fsSL --retry 4 --max-time 120 -o kind \
+            https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          curl -fsSL --retry 4 --max-time 120 -o kubectl \
+            https://dl.k8s.io/release/v1.37.0/bin/linux/amd64/kubectl
+          sha256sum --check <<'CHECKSUMS'
+          aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind
+          6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f  kubectl
+          CHECKSUMS
+          chmod +x kind kubectl
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Deploy v1 and v2, reject v3 and roll back in kind
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEEP_CLUSTER=0 bash scripts/rollout.sh 2>&1 | tee "$RUNNER_TEMP/rollout.log"
+          grep -E '^(Lab versions: |PASS: |deployment.apps/demo rolled back)' \
+            "$RUNNER_TEMP/rollout.log" > "$RUNNER_TEMP/kind-results.txt"
+          {
+            echo '### Live Kubernetes rollout'
+            echo
+            sed 's/^/    /' "$RUNNER_TEMP/kind-results.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Save rollout evidence
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: kind-rollout
+          path: ${{ runner.temp }}/kind-results.txt
+          if-no-files-found: error
+          retention-days: 14

@@ -69,7 +69,7 @@ If cleanup was interrupted, check `kind get clusters` before using `kind delete 
 
 ### Verify without Kubernetes
 
-Run the CI checks locally in a Python virtual environment.
+Run the fast checks locally in a Python virtual environment.
 
 ```bash
 python3 -m pip install -r requirements-test.txt
@@ -87,7 +87,12 @@ All **28 tests** passed on Windows with Python 3.12.16 and PyYAML 6.0.3. `bash -
 
 ### GitHub Actions
 
-[Local lab checks](.github/workflows/checks.yml) runs on every push to `main` and when a pull request opens, reopens or receives new commits. You can also start it from the Actions tab. Only successful push and manual runs on `main` [update these results](.github/workflows/publish-results.yml).
+The [Kubernetes rollout workflow](.github/workflows/checks.yml) runs on pushes to `main`, pull requests and manual dispatch. To repeat the trial, open [Actions → Kubernetes rollout checks](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/checks.yml) and select **Run workflow**.
+
+1. `unit-and-manifest` checks Bash syntax, HTTP behavior, manifests and Kubernetes API fixtures.
+2. `kind-rollout` creates a single-node Kubernetes cluster on a fresh Ubuntu runner. It runs [the same script as the local lab](scripts/rollout.sh), checks the four phases and verifies cleanup. The expected v3 progress deadline only passes if the API confirms the stall, the unready Pod returns the expected 503 payload and the Service still serves v2.
+
+The job summary and the `kind-rollout` artifact record versions, Service samples, readiness, rollback and cleanup. The artifact expires after 14 days. Only successful push and manual runs on `main` [update these results](.github/workflows/publish-results.yml).
 
 <!-- ci:results:start -->
 
@@ -117,7 +122,7 @@ The runner required the exact v3 response `{"version":"v3","status":"unhealthy"}
 ## Scope and limitations
 
 - Each phase samples 12 responses after the rollout completes or stalls. The samples cannot establish uninterrupted service throughout a rollout or guarantee production availability.
-- The lab uses local image tags without signatures or digest pinning. Both containers run as non-root with read-only root filesystems, dropped capabilities, explicit resource limits and automatic service account token mounting disabled.
+- CI verifies the kind and kubectl binaries by SHA-256 and pins the Kubernetes node image by digest. The lab builds the application images locally with unique tags. Both containers run as non-root with read-only root filesystems, dropped capabilities, explicit resource limits and automatic service account token mounting disabled.
 - This is a learning project. In a declarative deployment, reconcile the rollback with the desired state in source control.
 
 [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment) · [Readiness probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) · [kind quick start](https://kind.sigs.k8s.io/docs/user/quick-start/)

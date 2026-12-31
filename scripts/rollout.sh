@@ -25,14 +25,31 @@ cleanup() {
     kind delete cluster --name "$cluster" >/dev/null 2>&1 || { echo "Cleanup failed: $cluster (kubeconfig $config)" >&2; exit 1; }
     for v in v1 v2 v3; do docker image rm "$image:$v" >/dev/null 2>&1 || true; done
     rm -rf -- "$tmp"
+    nodes=$(docker ps -aq --filter "label=io.x-k8s.kind.cluster=$cluster") || exit 1
+    tags=$(docker image ls -q "$image") || exit 1
+    if [[ -n "$nodes" || -n "$tags" || -e "$tmp" ]]; then
+      echo "Cleanup incomplete for $cluster" >&2
+      exit 1
+    fi
+    echo 'PASS: kind cluster, temporary kubeconfig and lab image tags removed'
   fi
   exit "$result"
 }
 trap cleanup EXIT
-kind create cluster --name "$cluster" --kubeconfig "$config" --config manifests/kind.yaml --wait 120s
+node_args=()
+if [[ -n ${KIND_NODE_IMAGE:-} ]]; then node_args=(--image "$KIND_NODE_IMAGE"); fi
+kind create cluster --name "$cluster" --kubeconfig "$config" --config manifests/kind.yaml --wait 120s "${node_args[@]}"
 k() { kubectl --kubeconfig "$config" --context "kind-$cluster" "$@"; }
 n() { k --namespace rollout-lab "$@"; }
+k wait --for=condition=Ready nodes --all --timeout=120s
+k -n kube-system rollout status deployment/coredns --timeout=120s
 k get nodes
+k version -o json | python3 -c '
+import json, sys
+versions = json.load(sys.stdin)
+client, server = (versions[key]["gitVersion"].lstrip("v") for key in ("clientVersion", "serverVersion"))
+print(f"Lab versions: kind {sys.argv[1]}, kubectl {client}, Kubernetes {server}")
+' "$(kind version | awk '{sub(/^v/, "", $2); print $2}')"
 for version in v1 v2 v3; do
   docker build --build-arg RELEASE="$version" -t "$image:$version" .
   kind load docker-image "$image:$version" --name "$cluster"
@@ -62,5 +79,11 @@ probe v2
 n rollout undo deployment/demo
 n rollout status deployment/demo --timeout=90s
 probe v2
-n get deployment demo -o json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["spec"]["template"]["spec"]["containers"][0]["image"] == sys.argv[1]' "$image:v2"
+n get deployment demo -o json | python3 -c '
+import json, sys
+deployment = json.load(sys.stdin)
+containers = deployment["spec"]["template"]["spec"]["containers"]
+if [c["image"] for c in containers if c["name"] == "web"] != [sys.argv[1]]:
+    raise SystemExit("Rollback did not restore the expected web image")
+' "$image:v2"
 echo 'PASS: healthy image rollout, failed readiness gate, Service checks, explicit rollback'
