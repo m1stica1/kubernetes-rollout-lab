@@ -50,7 +50,7 @@ jobs:
           CHECKSUMS
           chmod +x kind kubectl
           echo "$PWD" >> "$GITHUB_PATH"
-      - name: Run the rollout under continuous Service traffic
+      - name: Test Service availability at 100 requests per second
         shell: bash
         env:
           LOAD_DIR: ${{ runner.temp }}/rollout-evidence

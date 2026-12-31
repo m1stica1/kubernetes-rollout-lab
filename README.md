@@ -12,7 +12,7 @@ What happens when a new Pod starts but fails its readiness probe? This AI-assist
 
 ```mermaid
 flowchart LR
-    C["In-cluster test client"] -->|GET /version · 20 requests/s| S["ClusterIP Service"]
+    C["In-cluster test client"] -->|GET /version · 100 requests/s| S["ClusterIP Service"]
     S --> A["Ready v2 Pod"]
     S --> B["Ready v2 Pod"]
     C -.->|Direct GET /healthz| X["Unready v3 Pod · HTTP 503"]
@@ -32,11 +32,11 @@ The [workload manifest](manifests/workload.yaml) gives the Deployment two replic
 
 ## Continuous load
 
-The [client](scripts/continuous_load.py) starts before the Deployment exists. The runner creates the namespace, Service and client first, waits for the first request attempt, then deploys v1. A single process keeps sending traffic through the Service until the final image check after rollback. It opens a new connection per request with a one-second socket timeout and no retries. The direct v3 health probe and the four sets of 12 checks are separate from this stream.
+The [client](scripts/continuous_load.py) targets **100 requests per second**. It schedules a fresh connection every 10 ms, with a one-second socket timeout and no retries. Up to 128 requests can be in flight while connections wait during cold start. The runner creates the namespace, Service and client first, waits for the first attempt, then deploys v1. Traffic continues through the final image check after rollback. The direct v3 health probe and the four sets of 12 checks are separate from this stream.
 
 | Phase | Expected Service response |
 | --- | --- |
-| Cold start | Record connection failures separately until the first valid v1. Any HTTP error fails the trial. |
+| Cold start | Record earlier attempts separately, including late successful replies and connections without an HTTP response. Any HTTP error fails the trial. |
 | Initial deployment and v1 baseline | HTTP 200, healthy v1 |
 | Rolling update | Healthy v1 or v2 while the replicas change |
 | Stable v2 and failed v3 | Healthy v2 only, including the wait for the progress deadline |
@@ -44,7 +44,9 @@ The [client](scripts/continuous_load.py) starts before the Deployment exists. Th
 
 The runner signals each transition through a small client-only volume and waits for acknowledgement before changing the Deployment. All request starts and phase boundaries use the same monotonic clock. New replicas must stay ready for two seconds. A five-second `preStop` delay lets terminating Pods finish serving while routing updates propagate.
 
-The [analyzer](scripts/analyze_load.py) fails the job on any invalid response from the first valid v1 onward, an unexpected HTTP response during startup, missing requests or phases, a start gap above 250 ms, or an average rate below 19 requests/s (95% of the 20 requests/s target). A healthy response requires HTTP 200 and the exact expected JSON. The report includes the initial cold attempts, per-phase counts, response versions, p95 latency and maximum start gap.
+The [analyzer](scripts/analyze_load.py) finds the first healthy v1 response by completion time. The measured interval starts when that request was sent. It includes that request and every later start, even if responses arrive out of order. Every measured request must return HTTP 200 and the expected JSON. Unexpected HTTP responses during cold start, missing requests or phases, and gaps over 250 ms between request starts also fail the job.
+
+The minimum accepted rate is 95 requests/s across the whole run and from the first valid v1 onward. Each phase must also reach 95 requests/s, allowing one request for a boundary that falls between two starts. The report shows observed rates, cold-start attempts, per-phase counts, response versions, p95 latency and the longest gap between request starts.
 
 ## Quick start
 
@@ -73,7 +75,7 @@ The runner creates a uniquely named [single-node cluster](manifests/kind.yaml), 
 
 The v3 progress-deadline error is expected. Look for the final `PASS` line and exit code `0`. By default the runner removes its cluster, image tags and temporary kubeconfig at exit.
 
-The runner saves a summary and the request stream in `artifacts/<cluster-name>/`. To choose a new output directory, set `LOAD_DIR` before running the script. Recheck a downloaded artifact from the repository root with the following command.
+The runner saves a summary and the request stream in `artifacts/<cluster-name>/`. To choose a new output directory, set `LOAD_DIR` before running the script. To replay a downloaded artifact, use the code at the tested commit and unpack the files into the repository root.
 
 ```bash
 python3 scripts/analyze_load.py requests.jsonl replay.json

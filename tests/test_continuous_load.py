@@ -9,6 +9,11 @@ from scripts import continuous_load as load
 
 
 class ContinuousClientTests(unittest.TestCase):
+    def test_rate_and_capacity_for_one_second_of_pending_connections(self):
+        self.assertEqual(load.RPS, 100)
+        self.assertEqual(load.PERIOD_NS, 10_000_000)
+        self.assertGreater(load.MAX_IN_FLIGHT, load.RPS)
+
     def test_real_http_responses_and_cold_start(self):
         manifest = Path(__file__).resolve().parents[1] / "releases" / "v1.json"
         with make_server("127.0.0.1", 0, manifest) as server:

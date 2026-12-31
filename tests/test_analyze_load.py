@@ -14,14 +14,15 @@ def stream():
     records = []
     seq = 0
     for phase in ALLOWED:
-        records.append(dict(event="phase", phase=phase, us=seq * 50_000))
+        records.append(dict(event="phase", phase=phase, us=seq * 10_000))
         for _ in range(10):
             version = "v1" if seq < 25 else "v2"
-            records.append(dict(event="request", seq=seq, phase=phase, us=seq * 50_000,
+            records.append(dict(event="request", seq=seq, phase=phase, us=seq * 10_000,
                                 elapsed_us=6_001, http=200, version=version, outcome="ok"))
             seq += 1
-    records.append(dict(event="phase", phase="stop", us=seq * 50_000))
+    records.append(dict(event="phase", phase="stop", us=seq * 10_000))
     records.append(dict(event="end", count=seq))
+    records[0]["target_rps"] = 100
     records[1].update(http=0, version="unknown", outcome="timeout", elapsed_us=1_000_000)
     return records
 
@@ -34,9 +35,31 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(report["status"], "passed")
         self.assertEqual((report["cold"], report["measured"], report["errors"]), (1, 69, 0))
         self.assertEqual(report["phases"]["promote"]["versions"], {"v1": 5, "v2": 5})
-        self.assertEqual(report["duration_ms"], 3450)
+        self.assertEqual(report["duration_ms"], 690)
+        self.assertEqual(report["target_rps"], 100)
+        self.assertEqual(report["serving_rps"], 100)
+        self.assertEqual(report["phases"]["rollback"]["actual_rps"], 100)
         self.assertEqual(report["p95_ms"], 7)
-        self.assertEqual(report["max_gap_ms"], 50)
+        self.assertEqual(report["max_gap_ms"], 10)
+
+    def test_first_completed_v1_sets_the_boundary_even_when_an_older_start_succeeds(self):
+        rows = stream()
+        rows[1].update(http=200, version="v1", outcome="ok", elapsed_us=100_000)
+        rows[2].update(http=0, version="unknown", outcome="timeout", elapsed_us=1_000_000)
+        report = analyze(rows)
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual((report["first_v1_seq"], report["first_v1_ms"]), (2, 27))
+        self.assertEqual((report["cold_valid"], report["cold_unanswered"]), (1, 1))
+        self.assertEqual((report["measured"], report["valid"]), (68, 68))
+        rows[4].update(http=0, outcome="timeout")
+        self.assertEqual(analyze(rows)["errors"], 1)
+
+    def test_no_healthy_reply_before_promotion(self):
+        rows = stream()
+        for r in rows:
+            if r.get("phase") in ("startup", "v1") and r["event"] == "request":
+                r["elapsed_us"] = 300_000
+        self.assertIn("No healthy v1 response before promotion", analyze(rows)["failures"])
 
     def test_failures_after_readiness_are_never_excused(self):
         for phase in ALLOWED:
@@ -73,15 +96,30 @@ class LoadTests(unittest.TestCase):
 
     def test_gaps_and_sustained_rate_are_independent_gates(self):
         rows = stream()
-        rows[-2]["us"] += 200_001
+        rows[-2]["us"] += 240_001
         self.assertEqual(analyze(rows)["max_gap_ms"], 251)
         self.assertEqual(analyze(rows)["status"], "failed")
         rows = stream()
         for row in rows[:-1]:
             row["us"] *= 2
         report = analyze(rows)
-        self.assertEqual(report["max_gap_ms"], 100)
+        self.assertEqual(report["max_gap_ms"], 20)
         self.assertEqual(report["status"], "failed")
+
+    def test_slow_phase_cannot_hide_behind_a_passing_average(self):
+        rows = stream()
+        for row in rows[:-1]:
+            if row["us"] >= 600_000:
+                row["us"] += 25_000
+        report = analyze(rows)
+        self.assertGreater(report["serving_rps"], 95)
+        self.assertEqual(report["phases"]["rollback"]["actual_rps"], 80)
+        self.assertEqual(report["failures"], ["rollback request rate below 95% of target"])
+
+    def test_reject_mismatched_generator_target(self):
+        rows = stream()
+        rows[0]["target_rps"] = 20
+        self.assertEqual(analyze(rows)["status"], "failed")
 
     def test_cli_writes_evidence_even_on_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -89,9 +127,9 @@ class LoadTests(unittest.TestCase):
             src.write_text("".join(json.dumps(r) + "\n" for r in stream()), encoding="utf-8")
             with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(md)), redirect_stdout(io.StringIO()) as out:
                 main(src, dst)
-                self.assertEqual(out.getvalue(), "PASS: continuous load 20 rps, 69/69 valid, 0 errors, "
-                                 "3450 ms, p95 7 ms, max gap 50 ms, cold 1/70\n")
-                self.assertIn("| rollback |", md.read_text(encoding="utf-8"))
+                self.assertEqual(out.getvalue(), "PASS: continuous load 100 rps, 69/69 valid, 0 errors, "
+                                 "690 ms, p95 7 ms, max gap 10 ms, cold 1/70, actual 100.00 rps\n")
+                self.assertIn("| rollback | 100.00 |", md.read_text(encoding="utf-8"))
                 src.write_text("truncated", encoding="utf-8")
                 with self.assertRaises(SystemExit):
                     main(src, dst)
