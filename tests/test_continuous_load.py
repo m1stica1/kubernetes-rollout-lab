@@ -11,6 +11,16 @@ from scripts import continuous_load as load
 
 
 class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
+    def test_clients_wait_for_shared_start_before_measuring(self):
+        ready = StringIO()
+        control = StringIO("startup\nv1\n")
+        load.await_start(control, ready)
+        self.assertEqual(ready.getvalue(), "ready\n")
+        self.assertEqual(control.readline(), "v1\n")
+        for invalid in ("", "stop\n", "v2\n"):
+            with self.assertRaises(RuntimeError):
+                load.await_start(StringIO(invalid), StringIO())
+
     def test_control_stream_keeps_current_phase_until_input(self):
         source = StringIO("rollback\nstop\n")
         with patch.object(load.select, "select", return_value=([], [], [])):
@@ -42,8 +52,8 @@ class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(records[-1], {"event": "end", "count": 35})
 
     def test_rate_and_capacity_for_one_second_of_pending_connections(self):
-        self.assertEqual(load.RPS, 2000)
-        self.assertEqual(len(set(load.CLIENTS)), 4)
+        self.assertEqual(load.RPS, 5000)
+        self.assertEqual(len(set(load.CLIENTS)), 10)
         self.assertEqual(load.CLIENT_RPS, 500)
         self.assertEqual(load.PERIOD_NS, 2_000_000)
         self.assertGreater(load.MAX_IN_FLIGHT, load.CLIENT_RPS)

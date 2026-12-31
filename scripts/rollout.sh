@@ -114,9 +114,24 @@ for client in "${clients[@]}"; do
   exec {fd}<>"$tmp/$client.in"
   phase_fds+=("$fd")
   kubectl --kubeconfig "$config" --context "kind-$cluster" --namespace rollout-lab \
-    exec -i "pod/$client" -- python -u /app/continuous_load.py <&"$fd" > "$load_dir/$client.jsonl" &
+    exec -i "pod/$client" -- python -u /app/continuous_load.py <&"$fd" > "$load_dir/$client.jsonl" 2> "$tmp/$client.log" &
   load_pids+=("$!")
 done
+# A slow exec session must not shorten that client's startup measurement.
+for index in "${!clients[@]}"; do
+  client=${clients[index]}
+  for ((i=0; i<150; i++)); do
+    if grep -Fxq ready "$tmp/$client.log"; then break; fi
+    if ! kill -0 "${load_pids[index]}" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
+  if ! grep -Fxq ready "$tmp/$client.log"; then
+    echo "$client failed to reach the startup barrier" >&2
+    cat "$tmp/$client.log" >&2
+    exit 1
+  fi
+done
+signal_phase startup
 phase startup
 k apply -f "$tmp/workload.yaml" -l rollout-stage=release
 n rollout status deployment/demo --timeout=90s
@@ -176,7 +191,12 @@ if [c["image"] for c in containers if c["name"] == "web"] != [sys.argv[1]]:
     raise SystemExit("Rollback did not restore the expected web image")
 ' "$image:v2"
 phase stop
-for pid in "${load_pids[@]}"; do wait "$pid"; done
+for index in "${!load_pids[@]}"; do
+  if ! wait "${load_pids[index]}"; then
+    cat "$tmp/${clients[index]}.log" >&2
+    exit 1
+  fi
+done
 load_pids=()
 for fd in "${phase_fds[@]}"; do exec {fd}>&-; done
 python3 scripts/merge_load.py "$load_dir"

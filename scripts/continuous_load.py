@@ -8,7 +8,7 @@ import socket
 import sys
 import time
 
-CLIENTS = ("client", "client-b", "client-c", "client-d")
+CLIENTS = ("client", *(f"client-{suffix}" for suffix in "bcdefghij"))
 CLIENT_RPS = 500
 RPS = CLIENT_RPS * len(CLIENTS)
 PERIOD_NS = 1_000_000_000 // CLIENT_RPS
@@ -108,9 +108,17 @@ def next_deadline(previous, now):
     return max(previous + PERIOD_NS, now - 50_000_000)
 
 
+def await_start(control, ready):
+    # Set up all ten exec sessions before starting the shared measurement.
+    print("ready", file=ready, flush=True)
+    if control.readline().strip() != "startup":
+        raise RuntimeError("Missing startup signal")
+
+
 async def run():
     # The Service already exists and keeps its ClusterIP throughout the Deployment changes.
     cluster_ip = socket.gethostbyname(SERVICE)
+    await_start(sys.stdin, sys.stderr)
     emit = RequestLog(sys.stdout).emit
     pending = set()
     count = 0

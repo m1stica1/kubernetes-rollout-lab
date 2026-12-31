@@ -28,4 +28,4 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - uses: m1stica1/m1stica1/.github/actions/lab-results@3d2082da4b80a25db3c217160ef3410c4147263c
+      - uses: m1stica1/m1stica1/.github/actions/lab-results@41c780562da5959fb24a5024b7ea13bb8d6729fc
