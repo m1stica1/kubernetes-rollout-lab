@@ -11,6 +11,16 @@ from scripts import continuous_load as load
 
 
 class ContinuousClientTests(unittest.IsolatedAsyncioTestCase):
+    def test_control_stream_keeps_current_phase_until_input(self):
+        source = StringIO("rollback\nstop\n")
+        with patch.object(load.select, "select", return_value=([], [], [])):
+            self.assertEqual(load.read_phase(source, "rejected"), "rejected")
+        with patch.object(load.select, "select", return_value=([source], [], [])):
+            self.assertEqual(load.read_phase(source, "rejected"), "rollback")
+            self.assertEqual(load.read_phase(source, "rollback"), "stop")
+            with self.assertRaisesRegex(RuntimeError, "closed before stop"):
+                load.read_phase(source, "restored")
+
     def test_log_batches_completions_and_flushes_control_markers(self):
         output = StringIO()
         log = load.RequestLog(output)

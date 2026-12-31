@@ -102,8 +102,8 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(labels, dict(Namespace="bootstrap", Pod="bootstrap",
                                       Service="bootstrap", Deployment="release"))
         client = self.objects["Pod"]["spec"]
-        self.assertEqual(client["containers"][0]["volumeMounts"], [{"name": "control", "mountPath": "/control"}])
-        self.assertEqual(client["volumes"], [{"name": "control", "emptyDir": {"sizeLimit": "1Mi"}}])
+        self.assertNotIn("volumeMounts", client["containers"][0])
+        self.assertNotIn("volumes", client)
         spec = self.objects["Deployment"]["spec"]
         pod = spec["template"]["spec"]
         delay = pod["containers"][0]["lifecycle"]["preStop"]["sleep"]["seconds"]

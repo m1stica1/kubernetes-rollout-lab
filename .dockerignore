@@ -1,4 +1,5 @@
 *
 !app.py
+!scripts/continuous_load.py
 !releases/
 !releases/*.json

@@ -17,6 +17,7 @@ export KUBECONFIG="$config"
 image="$cluster"  # unique tags avoid replacing unrelated local images
 load_dir=${LOAD_DIR:-"artifacts/$cluster"}
 load_pids=()
+phase_fds=()
 cleanup() {
   result=$?
   trap - EXIT
@@ -75,17 +76,13 @@ n wait --for=condition=Ready "${clients[@]/#/pod/}" --timeout=90s
 existing=$(n get deployment demo --ignore-not-found -o name)
 [[ -z "$existing" ]] || { echo "Deployment started before the load client" >&2; exit 1; }
 
-# Each client has its own phase marker. Traffic continues during kubectl calls.
+# Use the existing exec streams for control and results throughout the trial.
 mkdir -p "$load_dir"
 signal_phase() {
-  local client pid status=0
-  local -a signals=()
-  for client in "${clients[@]}"; do
-    n exec "pod/$client" -- sh -ec 'printf "%s" "$1" > /control/next && mv /control/next /control/phase' sh "$1" &
-    signals+=("$!")
+  local fd
+  for fd in "${phase_fds[@]}"; do
+    printf '%s\n' "$1" >&"$fd"
   done
-  for pid in "${signals[@]}"; do wait "$pid" || status=1; done
-  return "$status"
 }
 phase() {
   local name=$1 pattern i index pending
@@ -112,10 +109,12 @@ phase() {
   echo "Missing load client acknowledgement for $name" >&2
   return 1
 }
-signal_phase startup
 for client in "${clients[@]}"; do
+  mkfifo "$tmp/$client.in"
+  exec {fd}<>"$tmp/$client.in"
+  phase_fds+=("$fd")
   kubectl --kubeconfig "$config" --context "kind-$cluster" --namespace rollout-lab \
-    exec -i "pod/$client" -- python -u - < scripts/continuous_load.py > "$load_dir/$client.jsonl" &
+    exec -i "pod/$client" -- python -u /app/continuous_load.py <&"$fd" > "$load_dir/$client.jsonl" &
   load_pids+=("$!")
 done
 phase startup
@@ -159,6 +158,7 @@ if [c["image"] for c in containers if c["name"] == "web"] != [sys.argv[1]]:
 phase stop
 for pid in "${load_pids[@]}"; do wait "$pid"; done
 load_pids=()
+for fd in "${phase_fds[@]}"; do exec {fd}>&-; done
 python3 scripts/merge_load.py "$load_dir"
 python3 scripts/analyze_load.py "$load_dir/requests.jsonl" "$load_dir/load.json"
 echo "Load evidence: $load_dir"

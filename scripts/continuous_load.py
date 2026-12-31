@@ -3,12 +3,11 @@ import asyncio
 from http.client import HTTPException, parse_headers
 from io import BytesIO
 import json
-from pathlib import Path
+import select
 import socket
 import sys
 import time
 
-PHASE = Path("/control/phase")
 CLIENTS = ("client", "client-b", "client-c", "client-d")
 CLIENT_RPS = 500
 RPS = CLIENT_RPS * len(CLIENTS)
@@ -93,6 +92,17 @@ class RequestLog:
             self.lines.clear()
 
 
+def read_phase(stream, current):
+    # kubectl exec -i carries one line per transition. The runner waits for an
+    # acknowledgement before sending another one, so no read-ahead is needed.
+    if not select.select([stream], [], [], 0)[0]:
+        return current
+    label = stream.readline().strip()
+    if not label:
+        raise RuntimeError("Phase stream closed before stop")
+    return label
+
+
 def next_deadline(previous, now):
     # Correct small scheduling delays gradually. Never dump a backlog in one burst.
     return max(previous + PERIOD_NS, now - 50_000_000)
@@ -125,7 +135,7 @@ async def run():
          client=socket.gethostname(), origin_us=start // 1000)
     async with asyncio.TaskGroup() as group:
         while time.monotonic_ns() - start < MAX_SECONDS * 1_000_000_000:
-            label = PHASE.read_text().strip()
+            label = read_phase(sys.stdin, phase)
             if label != phase:
                 phase = label
                 emit(event="phase", phase=phase, us=(time.monotonic_ns() - start) // 1000)

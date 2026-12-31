@@ -53,7 +53,7 @@ The runner creates the namespace, Service and four client Pods first. It waits f
 | Stable v2 and failed v3 | Healthy v2 only, including the wait for the progress deadline |
 | Undo and recovery | Healthy v2 throughout rollback and after the image check |
 
-The runner signals transitions through each client's private volume and waits for all four acknowledgements before changing the Deployment. The [merge script](scripts/merge_load.py) checks each stream independently and aligns request starts on the single kind node's monotonic clock. Each phase begins at the earliest client marker. Recording ends at the last stop marker. The merged stream preserves each client's identity and sequence number. This method requires all four Pods to share the same node clock.
+The runner sends phase changes over the existing `kubectl exec -i` connections and waits for all four acknowledgements before changing the Deployment. This avoids starting four extra processes on each transition. The [merge script](scripts/merge_load.py) checks each stream independently and aligns request starts on the single kind node's monotonic clock. Each phase begins at the earliest client marker. Recording ends at the last stop marker. The merged stream preserves each client's identity and sequence number. This method requires all four Pods to share the same node clock.
 
 New replicas must stay ready for two seconds. A five-second `preStop` delay lets terminating Pods finish serving while routing updates propagate.
 

@@ -102,25 +102,17 @@ spec:
     runAsNonRoot: true
     runAsUser: 10001
     runAsGroup: 10001
-    fsGroup: 10001
     # Keep automatic ports for probes separate from the load stream in this Pod.
     sysctls:
       - name: net.ipv4.ip_local_port_range
         value: "54096 65535"
     seccompProfile:
       type: RuntimeDefault
-  volumes:
-    - name: control
-      emptyDir:
-        sizeLimit: 1Mi
   containers:
     - name: client
       image: rollout-lab:v1
       imagePullPolicy: Never
       command: ["python", "-c", "import time; time.sleep(3600)"]
-      volumeMounts:
-        - name: control
-          mountPath: /control
       resources:
         requests: {cpu: 100m, memory: 64Mi}
         limits: {cpu: 1000m, memory: 256Mi}
