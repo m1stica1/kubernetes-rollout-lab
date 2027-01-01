@@ -60,6 +60,7 @@ jobs:
           test "$(grep -c '^PASS: 12/12 Service requests' "$LOAD_DIR/rollout.log")" -eq 20
           test "$(grep -c '^PASS: direct v3 Pod /healthz returned HTTP 503' "$LOAD_DIR/rollout.log")" -eq 5
           grep -q '^PASS: Alertmanager verified' "$LOAD_DIR/rollout.log"
+          grep -q '^PASS: automatic rollback verified' "$LOAD_DIR/rollout.log"
           grep -q '^PASS: SLO' "$LOAD_DIR/rollout.log"
       - name: Save soak results
         if: ${{ !cancelled() }}
@@ -68,6 +69,9 @@ jobs:
           name: soak-results
           path: |
             ${{ runner.temp }}/soak/soak.json
+            ${{ runner.temp }}/soak/rollbacks.jsonl
+            ${{ runner.temp }}/soak/probes.jsonl
+            ${{ runner.temp }}/soak/rollback.json
             ${{ runner.temp }}/soak/seconds.csv
             ${{ runner.temp }}/soak/window-us.txt
             ${{ runner.temp }}/soak/resources.csv

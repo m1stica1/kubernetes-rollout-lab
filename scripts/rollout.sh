@@ -132,7 +132,7 @@ if (( soak )); then
     echo "Choose a fresh LOAD_DIR for each soak" >&2
     exit 1
   fi
-  n create configmap rule-tests --from-file=tests/alert-rules.test.yml --from-file=tests/slo-rules.test.yml
+  n create configmap rule-tests --from-file=tests/alert-rules.test.yml --from-file=tests/slo-rules.test.yml --from-file=tests/candidate-rules.test.yml
   n create configmap rollout-dashboards --from-file=monitoring/dashboards
   n create configmap exporter-code --from-file=monitoring/serve.py
   n create configmap alert-code --from-file=monitoring/receiver.py --from-file=monitoring/drill.py
@@ -148,8 +148,8 @@ if (( soak )); then
       exit 1
     fi
   done
-  n exec deployment/prometheus -- /bin/promtool check rules /etc/prometheus/{alerts,slo}.yml
-  n exec deployment/prometheus -- /bin/promtool test rules /etc/prometheus/{alert,slo}-rules.test.yml
+  n exec deployment/prometheus -- /bin/promtool check rules /etc/prometheus/{alerts,slo,candidate}.yml
+  n exec deployment/prometheus -- /bin/promtool test rules /etc/prometheus/{alert,slo,candidate}-rules.test.yml
   # A single loopback port reaches both dashboard APIs and the Grafana data source.
   kubectl --kubeconfig "$config" --context "kind-$cluster" --namespace rollout-lab \
     port-forward --address 127.0.0.1 service/grafana :3000 > "$tmp/forward.log" 2>&1 &
@@ -167,6 +167,7 @@ if (( soak )); then
   python3 scripts/check_monitoring.py ready "$grafana_port" "$load_dir"
   # The soak measures an already serving application. The normal check retains cold start.
   apply_v1
+  n exec deployment/exporter -- python /monitor/serve.py baseline
   client_args+=(--soak)
 fi
 signal_phase() {
@@ -256,6 +257,14 @@ step() {
     phase "$1"
   fi
 }
+guard() {
+  python3 scripts/burn_rollback.py "$1" "$image" "$config" "$tmp" "$load_dir" "$cycle" "$grafana_port"
+}
+candidate() {
+  n get pods -l app=rollout-demo -o json > "$tmp/pods.json" || return 1
+  n get endpointslices -l kubernetes.io/service-name=demo -o json > "$tmp/slices.json" || return 1
+  python3 scripts/check_candidate.py "$tmp/pods.json" "$tmp/slices.json" "$image:v3" "$image:v2" 2
+}
 run_cycle() {
   if (( cycle > 1 )); then
     step reset
@@ -274,29 +283,52 @@ run_cycle() {
   echo 'Verified v1 Pods drained and Service has two ready v2 endpoints'
   step v2
   probe v2
+  if (( soak )); then
+    # Fill the long window on healthy traffic before the first candidate.
+    if (( cycle == 1 )); then
+      python3 -c 'import sys,time; time.sleep(max(0, int(sys.argv[1])/1e6+60-time.monotonic()))' "$start_us"
+    fi
+    n get deployment demo -o json > "$tmp/stable.json"
+  fi
   step rejected
   n set image deployment/demo "web=$image:v3"
-  # Fail only if the bad rollout unexpectedly succeeds; then verify the exact failure reason.
-  if n rollout status deployment/demo --timeout=90s; then
-    echo 'ERROR: unhealthy v3 rolled out' >&2
-    exit 1
+  if (( soak )); then
+    # Observe the actual candidate, without waiting for ProgressDeadlineExceeded.
+    candidate_ip=
+    for ((attempt=0; attempt<60; attempt++)); do
+      if candidate_ip=$(candidate 2>"$tmp/candidate.log"); then break; fi
+      sleep 0.25
+    done
+    cat "$tmp/candidate.log" >&2
+    [[ -n "$candidate_ip" ]] || { echo "No verified unready candidate" >&2; exit 1; }
+  else
+    if n rollout status deployment/demo --timeout=90s; then
+      echo 'ERROR: unhealthy v3 rolled out' >&2
+      exit 1
+    fi
+    n get deployment demo -o json | python3 scripts/check_state.py "$image:v3"
+    n get pods,replicasets -l app=rollout-demo -o wide
+    candidate_ip=$(candidate)
   fi
-  n get deployment demo -o json | python3 scripts/check_state.py "$image:v3"
-  n get pods,replicasets -l app=rollout-demo -o wide
-  n get pods -l app=rollout-demo -o json > "$tmp/pods.json"
-  n get endpointslices -l kubernetes.io/service-name=demo -o json > "$tmp/slices.json"
-  candidate_ip=$(python3 scripts/check_candidate.py "$tmp/pods.json" "$tmp/slices.json" "$image:v3" "$image:v2" 2)
   n exec -i pod/client -- python - "$candidate_ip" < scripts/probe_candidate.py
   probe v2
-  # Kubernetes reports failure; it does not revert the Deployment automatically.
   if (( soak )); then
+    guard arm
+    n exec deployment/exporter -- python /monitor/serve.py candidate "$cycle" "$candidate_ip"
+    guard wait
     python3 scripts/check_monitoring.py live "$grafana_port" "$load_dir" "$cycle"
   fi
   step rollback
   # On the Linux CI runner the clients share the host monotonic clock. Log the
   # short command window separately from the full rollback through v3 deletion.
   undo_start=$(stamp)
-  n rollout undo deployment/demo
+  if (( soak )); then
+    [[ $(candidate) == "$candidate_ip" ]] || { echo "Candidate changed before patch" >&2; exit 1; }
+    guard apply
+    n exec deployment/exporter -- python /monitor/serve.py baseline
+  else
+    n rollout undo deployment/demo
+  fi
   n rollout status deployment/demo --timeout=90s
   undo_end=$(stamp)
   echo "Undo and status monotonic us $undo_start $undo_end"
@@ -311,6 +343,7 @@ if [c["image"] for c in containers if c["name"] == "web"] != [sys.argv[1]]:
 ' "$image:v2"
   wait_for_endpoints v2
   echo 'Verified v3 Pod removed and Service has two ready v2 endpoints'
+  if (( soak )); then guard finish; fi
   step restored
   probe v2
 }
@@ -369,6 +402,8 @@ if (( soak )); then
   publisher=
   n exec deployment/alert-receiver -- cat /events/notifications.jsonl > "$load_dir/notifications.jsonl"
   n exec deployment/alert-drill -- cat /drill/phases.jsonl > "$load_dir/drill.jsonl"
+  n exec deployment/exporter -- cat /snapshots/probes.jsonl > "$load_dir/probes.jsonl"
+  python3 scripts/check_rollback.py "$grafana_port" "$load_dir"
   python3 scripts/check_alerts.py "$grafana_port" "$load_dir"
   python3 scripts/analyze_soak.py "$load_dir"
   python3 scripts/check_monitoring.py verify "$grafana_port" "$load_dir"

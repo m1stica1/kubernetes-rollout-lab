@@ -214,12 +214,29 @@ def analyze(folder):
     check_rate(overall.count, end-start, RPS, "Window", failures)
     durations = Counter()
     details = {}
+    automation = folder / "rollback.json"
+    actions = None
+    if automation.exists():
+        audit = json.loads(automation.read_text())
+        if audit["status"] != "passed" or len(audit["cycles"]) != CYCLES:
+            raise ValueError("Incomplete automatic rollback evidence")
+        actions = audit["cycles"]
+        epoch_ms = int((folder / "start-ms.txt").read_text())
     for name, (a, b) in zip(names, pairwise(edges)):
         stats = phase_stats[name]
         durations["1" if name == "startup" else name.split("-")[0]] += b-a
         details[name] = dict(offset_us=a-start, **stats.report(b-a))
         check_rate(stats.count, b-a, RPS, name, failures)
-        if name.endswith("-rejected") and b-a < 45 * SECOND:
+        if actions is not None and name.endswith(("-rejected", "-rollback")):
+            cycle = int(name.split("-")[0])
+            event = actions[cycle-1]
+            first, last = (("armed_ms", "received_ms") if name.endswith("-rejected")
+                           else ("patch_ms", "restored_ms"))
+            if not (event["cycle"] == cycle and
+                    (a-start)//1000 <= event[first]-epoch_ms <= event[last]-epoch_ms <= (b-start)//1000+1):
+                failures.append(f"{name} does not match automatic rollback timing")
+        elif name.endswith("-rejected") and b-a < 45 * SECOND:
+            # Historical runs used the Kubernetes progress deadline.
             failures.append(f"{name} shorter than the progress deadline")
         if name.endswith("-drain") and not stats.versions["v2"]:
             failures.append(f"{name} missing v2 traffic")
