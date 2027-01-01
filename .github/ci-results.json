@@ -4,34 +4,34 @@
     "setup-python": "7.1.0"
   },
   "attempt": 1,
-  "date": "2026-12-31",
+  "date": "2027-01-01",
   "jobs": {
-    "kind-rollout": 163958074487,
-    "unit-and-manifest": 163957900307
+    "kind-rollout": 164481231341,
+    "unit-and-manifest": 164481166819
   },
   "metrics": {
-    "actual_rps_x100": 499937,
-    "cold_requests": 13601,
-    "gap_ms": 10,
+    "actual_rps_x100": 499799,
+    "cold_requests": 10236,
+    "gap_ms": 5,
     "kind": "0.33.0",
     "kubectl": "1.37.0",
     "kubernetes": "1.37.0",
-    "load_ms": 83484,
-    "load_requests": 417365,
-    "p95_ms": 1,
+    "load_ms": 84409,
+    "load_requests": 421872,
+    "p95_ms": 2,
     "python": "3.12.16",
     "samples": 12,
     "target_rps": 5000,
-    "tests": 68,
+    "tests": 80,
     "ubuntu": "26.04",
     "yaml": "6.0.3"
   },
   "node20_warning": false,
   "node24": true,
-  "number": 31,
+  "number": 33,
   "repo": "kubernetes-rollout-lab",
-  "run": 52956262575,
+  "run": 53116272128,
   "schema": 1,
-  "sha": "df7ae275d658bb6862f2d496864a72b71ebe0e89",
+  "sha": "4690527096c0262392f59b99c285aa46aac36acf",
   "workflow": "checks.yml"
 }
