@@ -58,6 +58,8 @@ spec:
   host: demo-stable.rollout-lab.svc.cluster.local
   trafficPolicy:
     tls: {mode: ISTIO_MUTUAL}
+    connectionPool:
+      http: {h2UpgradePolicy: UPGRADE}
 ---
 apiVersion: networking.istio.io/v1
 kind: DestinationRule
@@ -66,3 +68,5 @@ spec:
   host: demo-canary.rollout-lab.svc.cluster.local
   trafficPolicy:
     tls: {mode: ISTIO_MUTUAL}
+    connectionPool:
+      http: {h2UpgradePolicy: UPGRADE}

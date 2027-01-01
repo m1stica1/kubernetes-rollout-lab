@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
+from email.utils import formatdate
 from io import BytesIO
 import json
 import signal
@@ -89,6 +90,9 @@ def make_server(host, port, manifest, *, mesh=False):
         wbufsize = 4096
 
         def do_GET(self):
+            if mesh and self.path == "/version" and not self.close_connection:
+                self.wfile.write(version_reply(int(time.time())))
+                return
             if mesh and self.path in ("/readyz", "/version"):
                 self.reply(*serving)
                 return
@@ -111,6 +115,16 @@ def make_server(host, port, manifest, *, mesh=False):
     if mesh:
         # Envoy pools HTTP/1.1 connections. Each active upstream socket
         # needs its own handler so idle keep-alives never block new requests.
+        # These immutable GET replies do not depend on per-request Envoy
+        # headers. Cache rendering while still parsing each HTTP request.
+        @lru_cache(maxsize=4)
+        def version_reply(second):
+            code, payload = serving
+            return (f"HTTP/1.1 {code} {Handler.responses[code][0]}\r\n"
+                    f"Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n"
+                    f"Cache-Control: no-store\r\nDate: {formatdate(second, usegmt=True)}\r\n\r\n"
+                    ).encode() + payload
+
         class MeshHTTPServer(ThreadingHTTPServer):
             request_queue_size = 1024
 

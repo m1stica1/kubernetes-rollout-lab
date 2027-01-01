@@ -46,6 +46,8 @@ cleanup() {
       n get virtualservices.networking.istio.io -o yaml || true
       k -n istio-system get pods -o wide || true
       n logs pod/client -c istio-proxy --tail=15 || true
+      n logs -l app=rollout-demo -c web --tail=10 || true
+      tail -n 3 "$load_dir/client.jsonl" || true
     fi
     n get pods,rollouts,analysisruns -o wide || true
     n get analysisruns -o json > "$load_dir/argo-debug.json" || true

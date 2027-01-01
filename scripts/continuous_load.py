@@ -14,6 +14,9 @@ RPS = CLIENT_RPS * len(CLIENTS)
 PERIOD_NS = 1_000_000_000 // CLIENT_RPS
 # A full second of attempts can be waiting for connections during cold start.
 MAX_IN_FLIGHT = 640
+# Bound connection fan-out during mTLS setup. The replay still checks actual
+# request starts, including any rate shortfall or gap caused by backpressure.
+MESH_IN_FLIGHT = 8
 MAX_SECONDS = 600
 TIMEOUT_NS = 1_000_000_000
 # Keep the same client/Service tuple from recurring across a normal rollout.
@@ -248,12 +251,34 @@ def await_start(control, ready):
         raise RuntimeError("Missing startup signal")
 
 
+def warm_pool(address):
+    # Prove the initial route on each stream before entering the startup barrier.
+    pool = []
+    try:
+        for i in range(MESH_IN_FLIGHT):
+            sock = socket.create_connection(address, timeout=3)
+            pool.append(sock)
+            sock.setblocking(False)
+            item = MeshExchange(i, "startup", time.monotonic_ns())
+            result = None
+            while result is None:
+                select.select([] if item.outgoing else [sock], [sock] if item.outgoing else [], [], .1)
+                result = item.outcome(sock, time.monotonic_ns())
+            if result != (200, "v1", "ok") or not item.reusable:
+                raise RuntimeError(f"Mesh warm-up failed: {result}")
+        return pool
+    except Exception:
+        for sock in pool:
+            sock.close()
+        raise
+
+
 def run(max_seconds=MAX_SECONDS, *, mesh=False):
     address = (socket.gethostbyname(SERVICE), 8080)
+    idle = warm_pool(address) if mesh else []
     await_start(sys.stdin, sys.stderr)
     emit = RequestLog(sys.stdout).emit
     pending = {}  # Insertion order is also timeout order.
-    idle = []
     exchange = MeshExchange if mesh else Exchange
     reading, writing = set(), set()
     count = 0
@@ -283,7 +308,7 @@ def run(max_seconds=MAX_SECONDS, *, mesh=False):
             while pending and now - next(iter(pending.values())).sent >= TIMEOUT_NS:
                 oldest = next(iter(pending))
                 finish(oldest, (0, "unknown", "timeout"))
-            if phase != "stop" and now >= wake:
+            if phase != "stop" and now >= wake and (not mesh or len(pending) < MESH_IN_FLIGHT):
                 label = read_phase(sys.stdin, phase)
                 if label != phase:
                     phase = label
@@ -310,7 +335,7 @@ def run(max_seconds=MAX_SECONDS, *, mesh=False):
             # socket work from the next wait and never retry a failed request.
             if not pending and phase == "stop":
                 break
-            until = wake
+            until = now + TIMEOUT_NS if mesh and len(pending) == MESH_IN_FLIGHT else wake
             if pending:
                 expiration = next(iter(pending.values())).sent + TIMEOUT_NS
                 until = expiration if phase == "stop" else min(wake, expiration)
