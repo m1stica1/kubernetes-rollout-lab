@@ -2,6 +2,12 @@
 # Own one fresh kind cluster and never operate against the user's active kubeconfig.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+soak=0
+case "${1:-}" in
+  --soak) soak=1 ;;
+  "") ;;
+  *) echo "Usage: bash scripts/rollout.sh [--soak]" >&2; exit 2 ;;
+esac
 for cmd in docker kind kubectl python3; do
   command -v "$cmd" >/dev/null || { echo "Missing prerequisite: $cmd" >&2; exit 1; }
 done
@@ -18,9 +24,18 @@ image="$cluster"  # unique tags avoid replacing unrelated local images
 load_dir=${LOAD_DIR:-"artifacts/$cluster"}
 load_pids=()
 phase_fds=()
+sampler=
+stop_sampler() {
+  if [[ -n "$sampler" ]]; then
+    kill -TERM "$sampler" 2>/dev/null || true
+    wait "$sampler" || true
+    sampler=
+  fi
+}
 cleanup() {
   result=$?
   trap - EXIT
+  stop_sampler
   if (( ${#load_pids[@]} )); then
     signal_phase stop || true
     for pid in "${load_pids[@]}"; do
@@ -95,6 +110,18 @@ existing=$(n get deployment demo --ignore-not-found -o name)
 
 # Use the existing exec streams for control and results throughout the trial.
 mkdir -p "$load_dir"
+apply_v1() {
+  k apply -f "$tmp/workload.yaml" -l rollout-stage=release
+  n rollout status deployment/demo --timeout=90s
+}
+stamp() { python3 -S -c 'import time; print(time.monotonic_ns() // 1000)'; }
+probe() { n exec -i pod/client -- python - "$1" 12 < scripts/check_service.py; }
+client_args=()
+if (( soak )); then
+  # The soak measures an already serving application. The normal check retains cold start.
+  apply_v1
+  client_args+=(--soak)
+fi
 signal_phase() {
   local fd
   for fd in "${phase_fds[@]}"; do
@@ -102,7 +129,7 @@ signal_phase() {
   done
 }
 phase() {
-  local name=$1 pattern i index pending
+  local name=$1 pattern i index pending file
   if [[ "$name" == startup ]]; then
     pattern='"event":"request","seq":0,'
   else
@@ -113,7 +140,10 @@ phase() {
   for ((i=0; i<150; i++)); do
     pending=0
     for index in "${!clients[@]}"; do
-      if grep -Fq "$pattern" "$load_dir/${clients[index]}.jsonl"; then continue; fi
+      file="$load_dir/${clients[index]}.jsonl"
+      # Markers are unique. Avoid rescanning hundreds of MB on every boundary.
+      if tail -c 262144 "$file" | grep -F "$pattern" >/dev/null; then continue; fi
+      if (( i > 0 && i % 20 == 0 )) && grep -Fq "$pattern" "$file"; then continue; fi
       if [[ "$name" != stop ]] && ! kill -0 "${load_pids[index]}" 2>/dev/null; then
         echo "${clients[index]} exited before acknowledging $name" >&2
         return 1
@@ -131,7 +161,7 @@ for client in "${clients[@]}"; do
   exec {fd}<>"$tmp/$client.in"
   phase_fds+=("$fd")
   kubectl --kubeconfig "$config" --context "kind-$cluster" --namespace rollout-lab \
-    exec -i "pod/$client" -- python -u /app/continuous_load.py <&"$fd" > "$load_dir/$client.jsonl" 2> "$tmp/$client.log" &
+    exec -i "pod/$client" -- python -u /app/continuous_load.py "${client_args[@]}" <&"$fd" > "$load_dir/$client.jsonl" 2> "$tmp/$client.log" &
   load_pids+=("$!")
 done
 # A slow exec session must not shorten that client's startup measurement.
@@ -148,24 +178,14 @@ for index in "${!clients[@]}"; do
     exit 1
   fi
 done
-signal_phase startup
-phase startup
-k apply -f "$tmp/workload.yaml" -l rollout-stage=release
-n rollout status deployment/demo --timeout=90s
-probe() { n exec -i pod/client -- python - "$1" 12 < scripts/check_service.py; }
-phase v1
-probe v1
-phase promote
-n set image deployment/demo "web=$image:v2"
-n rollout status deployment/demo --timeout=90s
 # Rollout status can precede Pod deletion. Check the actual routing state after
 # both promotion and rollback, while the same clients keep sending requests.
-wait_for_v2_endpoints() {
-  local i
+wait_for_endpoints() {
+  local i version=$1
   for ((i=0; i<80; i++)); do
     n get pods -l app=rollout-demo -o json > "$tmp/pods.json"
     n get endpointslices -l kubernetes.io/service-name=demo -o json > "$tmp/slices.json"
-    if python3 - "$tmp/pods.json" "$tmp/slices.json" "$image:v2" <<'PY'
+    if python3 - "$tmp/pods.json" "$tmp/slices.json" "$image:$version" <<'PY'
 import json, sys
 from scripts.check_candidate import validate_promotion
 with open(sys.argv[1]) as pods, open(sys.argv[2]) as slices:
@@ -177,50 +197,104 @@ PY
     then return 0; fi
     sleep 0.25
   done
-  echo "Service never converged on two ready v2 endpoints" >&2
+  echo "Service never converged on two ready $version endpoints" >&2
   return 1
 }
-phase drain
-wait_for_v2_endpoints
-echo 'Verified v1 Pods drained and Service has two ready v2 endpoints'
-phase v2
-probe v2
-phase rejected
-n set image deployment/demo "web=$image:v3"
-# Fail only if the bad rollout unexpectedly succeeds; then verify the exact failure reason.
-if n rollout status deployment/demo --timeout=90s; then
-  echo 'ERROR: unhealthy v3 rolled out' >&2
-  exit 1
-fi
-n get deployment demo -o json | python3 scripts/check_state.py "$image:v3"
-n get pods,replicasets -l app=rollout-demo -o wide
-n get pods -l app=rollout-demo -o json > "$tmp/pods.json"
-n get endpointslices -l kubernetes.io/service-name=demo -o json > "$tmp/slices.json"
-candidate_ip=$(python3 scripts/check_candidate.py "$tmp/pods.json" "$tmp/slices.json" "$image:v3" "$image:v2" 2)
-n exec -i pod/client -- python - "$candidate_ip" < scripts/probe_candidate.py
-probe v2
-# Kubernetes reports failure; it does not revert the Deployment automatically.
-phase rollback
-# On the Linux CI runner the clients share the host monotonic clock. Log the
-# short command window separately from the full rollback through v3 deletion.
-stamp() { python3 -S -c 'import time; print(time.monotonic_ns() // 1000)'; }
-undo_start=$(stamp)
-n rollout undo deployment/demo
-n rollout status deployment/demo --timeout=90s
-undo_end=$(stamp)
-echo "Undo and status monotonic us $undo_start $undo_end"
-n get deployment demo -o json | python3 -c '
+# In soak mode the initial startup marker already represents healthy v1.
+step() {
+  if (( soak )); then
+    if [[ $cycle == 1 && $1 == v1 ]]; then return 0; fi
+    phase "$cycle-$1"
+  else
+    phase "$1"
+  fi
+}
+run_cycle() {
+  if (( cycle > 1 )); then
+    step reset
+    n set image deployment/demo "web=$image:v1"
+    n rollout status deployment/demo --timeout=90s
+    wait_for_endpoints v1
+    echo "Verified return to two ready v1 endpoints"
+  fi
+  step v1
+  probe v1
+  step promote
+  n set image deployment/demo "web=$image:v2"
+  n rollout status deployment/demo --timeout=90s
+  step drain
+  wait_for_endpoints v2
+  echo 'Verified v1 Pods drained and Service has two ready v2 endpoints'
+  step v2
+  probe v2
+  step rejected
+  n set image deployment/demo "web=$image:v3"
+  # Fail only if the bad rollout unexpectedly succeeds; then verify the exact failure reason.
+  if n rollout status deployment/demo --timeout=90s; then
+    echo 'ERROR: unhealthy v3 rolled out' >&2
+    exit 1
+  fi
+  n get deployment demo -o json | python3 scripts/check_state.py "$image:v3"
+  n get pods,replicasets -l app=rollout-demo -o wide
+  n get pods -l app=rollout-demo -o json > "$tmp/pods.json"
+  n get endpointslices -l kubernetes.io/service-name=demo -o json > "$tmp/slices.json"
+  candidate_ip=$(python3 scripts/check_candidate.py "$tmp/pods.json" "$tmp/slices.json" "$image:v3" "$image:v2" 2)
+  n exec -i pod/client -- python - "$candidate_ip" < scripts/probe_candidate.py
+  probe v2
+  # Kubernetes reports failure; it does not revert the Deployment automatically.
+  step rollback
+  # On the Linux CI runner the clients share the host monotonic clock. Log the
+  # short command window separately from the full rollback through v3 deletion.
+  undo_start=$(stamp)
+  n rollout undo deployment/demo
+  n rollout status deployment/demo --timeout=90s
+  undo_end=$(stamp)
+  echo "Undo and status monotonic us $undo_start $undo_end"
+  n get deployment demo -o json | python3 -c '
 import json, sys
 deployment = json.load(sys.stdin)
+if deployment["status"].get("observedGeneration") != deployment["metadata"]["generation"]:
+    raise SystemExit("Deployment controller has not observed the rollback")
 containers = deployment["spec"]["template"]["spec"]["containers"]
 if [c["image"] for c in containers if c["name"] == "web"] != [sys.argv[1]]:
     raise SystemExit("Rollback did not restore the expected web image")
 ' "$image:v2"
-wait_for_v2_endpoints
-echo 'Verified v3 Pod removed and Service has two ready v2 endpoints'
-phase restored
-probe v2
+  wait_for_endpoints v2
+  echo 'Verified v3 Pod removed and Service has two ready v2 endpoints'
+  step restored
+  probe v2
+}
+cycles=1
+if (( soak )); then
+  cycles=5
+  wait_for_endpoints v1
+  python3 scripts/soak_resources.py "$node" "$load_dir" &
+  sampler=$!
+fi
+signal_phase startup
+phase startup
+if (( soak )); then
+  # All ten client clocks and this Linux runner use the same monotonic timebase.
+  start_us=$(stamp)
+  echo "$start_us" > "$load_dir/window-us.txt"
+else
+  apply_v1
+fi
+for ((cycle=1; cycle<=cycles; cycle++)); do
+  echo "Starting rollout cycle $cycle of $cycles"
+  run_cycle
+  if (( soak )); then
+    echo "Verified cycle $cycle through rollback"
+    # Hold the restored release under load. Deadlines are absolute to avoid drift.
+    python3 - "$start_us" "$cycle" <<'PY'
+import sys, time
+deadline = int(sys.argv[1]) / 1e6 + 120 * int(sys.argv[2])
+time.sleep(max(0, deadline - time.monotonic()))
+PY
+  fi
+done
 phase stop
+stop_sampler
 docker exec "$node" sh -ec 'echo "Node conntrack entries after recording $(cat /proc/sys/net/netfilter/nf_conntrack_count)"'
 for index in "${!load_pids[@]}"; do
   if ! wait "${load_pids[index]}"; then
@@ -230,7 +304,11 @@ for index in "${!load_pids[@]}"; do
 done
 load_pids=()
 for fd in "${phase_fds[@]}"; do exec {fd}>&-; done
-python3 scripts/merge_load.py "$load_dir"
-python3 scripts/analyze_load.py "$load_dir/requests.jsonl" "$load_dir/load.json"
+if (( soak )); then
+  python3 scripts/analyze_soak.py "$load_dir"
+else
+  python3 scripts/merge_load.py "$load_dir"
+  python3 scripts/analyze_load.py "$load_dir/requests.jsonl" "$load_dir/load.json"
+fi
 echo "Load evidence: $load_dir"
 echo 'PASS: healthy image rollout, failed readiness gate, Service checks, explicit rollback'

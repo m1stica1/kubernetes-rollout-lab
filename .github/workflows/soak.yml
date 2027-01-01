@@ -1,0 +1,105 @@
+name: Kubernetes soak test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['soak/**']
+    paths:
+      - '.github/workflows/soak.yml'
+      - 'scripts/**'
+      - 'manifests/**'
+      - 'app.py'
+      - 'Dockerfile'
+      - 'releases/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soak-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    env:
+      KIND_EXPERIMENTAL_PROVIDER: docker
+      KIND_NODE_IMAGE: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install verified kind and kubectl binaries
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/lab-bin"
+          cd "$RUNNER_TEMP/lab-bin"
+          curl -fsSL --retry 4 --max-time 120 -o kind \
+            https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          curl -fsSL --retry 4 --max-time 120 -o kubectl \
+            https://dl.k8s.io/release/v1.37.0/bin/linux/amd64/kubectl
+          sha256sum --check <<'CHECKSUMS'
+          aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind
+          6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f  kubectl
+          CHECKSUMS
+          chmod +x kind kubectl
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Exercise five rollouts at 5000 requests per second for 10 minutes
+        shell: bash
+        env:
+          LOAD_DIR: ${{ runner.temp }}/soak
+        run: |
+          set -euo pipefail
+          mkdir -p "$LOAD_DIR"
+          KEEP_CLUSTER=0 bash scripts/rollout.sh --soak 2>&1 | tee "$LOAD_DIR/rollout.log"
+          test "$(grep -c '^Verified cycle .* through rollback$' "$LOAD_DIR/rollout.log")" -eq 5
+          test "$(grep -c '^PASS: 12/12 Service requests' "$LOAD_DIR/rollout.log")" -eq 20
+          test "$(grep -c '^PASS: direct v3 Pod /healthz returned HTTP 503' "$LOAD_DIR/rollout.log")" -eq 5
+      - name: Save soak results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: soak-results
+          path: |
+            ${{ runner.temp }}/soak/soak.json
+            ${{ runner.temp }}/soak/seconds.csv
+            ${{ runner.temp }}/soak/window-us.txt
+            ${{ runner.temp }}/soak/resources.csv
+            ${{ runner.temp }}/soak/rollout.log
+          if-no-files-found: error
+          retention-days: 14
+      - name: Save soak clients-a
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: soak-clients-a
+          path: |
+            ${{ runner.temp }}/soak/client.jsonl
+            ${{ runner.temp }}/soak/client-b.jsonl
+            ${{ runner.temp }}/soak/client-c.jsonl
+            ${{ runner.temp }}/soak/client-d.jsonl
+          if-no-files-found: error
+          retention-days: 14
+      - name: Save soak clients-b
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: soak-clients-b
+          path: |
+            ${{ runner.temp }}/soak/client-e.jsonl
+            ${{ runner.temp }}/soak/client-f.jsonl
+            ${{ runner.temp }}/soak/client-g.jsonl
+          if-no-files-found: error
+          retention-days: 14
+      - name: Save soak clients-c
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: soak-clients-c
+          path: |
+            ${{ runner.temp }}/soak/client-h.jsonl
+            ${{ runner.temp }}/soak/client-i.jsonl
+            ${{ runner.temp }}/soak/client-j.jsonl
+          if-no-files-found: error
+          retention-days: 14
