@@ -1,0 +1,113 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alert-drill
+  namespace: rollout-lab
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: alert-drill}
+  template:
+    metadata:
+      labels: {app: alert-drill}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: alert-drill
+          image: rollout-lab:v1
+          imagePullPolicy: Never
+          command: ["python", "-u", "/monitor/drill.py"]
+          ports:
+            - {name: http, containerPort: 9101}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: code, mountPath: /monitor, readOnly: true}
+            - {name: data, mountPath: /drill}
+      volumes:
+        - name: code
+          configMap: {name: alert-code}
+        - name: data
+          emptyDir: {sizeLimit: 4Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alert-drill
+  namespace: rollout-lab
+spec:
+  type: ClusterIP
+  selector: {app: alert-drill}
+  ports:
+    - {name: http, port: 9101, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alert-receiver
+  namespace: rollout-lab
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: alert-receiver}
+  template:
+    metadata:
+      labels: {app: alert-receiver}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: alert-receiver
+          image: rollout-lab:v1
+          imagePullPolicy: Never
+          command: ["python", "-u", "/monitor/receiver.py"]
+          ports:
+            - {name: http, containerPort: 9094}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: code, mountPath: /monitor, readOnly: true}
+            - {name: data, mountPath: /events}
+      volumes:
+        - name: code
+          configMap: {name: alert-code}
+        - name: data
+          emptyDir: {sizeLimit: 4Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alert-receiver
+  namespace: rollout-lab
+spec:
+  type: ClusterIP
+  selector: {app: alert-receiver}
+  ports:
+    - {name: http, port: 9094, targetPort: http}
