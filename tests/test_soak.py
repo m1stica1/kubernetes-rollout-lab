@@ -1,4 +1,8 @@
+import json
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import scripts.analyze_soak as soak
 
@@ -83,3 +87,53 @@ class SoakStreamTests(unittest.TestCase):
         for suffix in ([], [incorrect], [rows[-1], rows[1]], [rows[-1], rows[-1]]):
             with self.subTest(suffix=suffix), self.assertRaises(ValueError):
                 list(soak.ordered_requests(iter(rows[:-1] + suffix)))
+
+
+class SoakReplayTests(unittest.TestCase):
+    def replay(self, folder, *, fault=False):
+        # Two small streams with identical clocks and starts on each phase boundary.
+        (folder / "window-us.txt").write_text("1000000\n")
+        durations = {"v1": 10, "promote": 10, "drain": 5, "v2": 5, "rejected": 50,
+                     "rollback": 10, "restored": 20, "reset": 10, "startup": 20}
+        for client in ("a", "b"):
+            seq = 0
+            with (folder / f"{client}.jsonl").open("w") as stream:
+                def emit(**fields):
+                    print(json.dumps(fields), file=stream)
+
+                for name, versions in soak.phases().items():
+                    marker = {"origin_us": 1000000, "client": client, "target_rps": 5} if not seq else {}
+                    emit(event="phase", phase=name, us=seq * 200000, **marker)
+                    for _ in range(durations[name.split("-")[-1]] * 5):
+                        bad = fault and client == "b" and seq == 1500
+                        emit(event="request", phase=name, us=seq * 200000, seq=seq,
+                             http=503 if bad else 200, outcome="http" if bad else "ok",
+                             version="v3" if bad else versions[-1], elapsed_us=100 + seq % 2)
+                        seq += 1
+                emit(event="phase", phase="stop", us=seq * 200000)
+                emit(event="end", count=seq)
+        with patch.multiple(soak, CLIENTS=("a", "b"), CLIENT_RPS=5, RPS=10):
+            return soak.analyze(folder)
+
+    def test_exact_common_window_and_all_cycles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = self.replay(Path(tmp))
+            self.assertEqual(len((Path(tmp) / "seconds.csv").read_text().splitlines()), 601)
+            self.assertEqual(report["status"], "passed", report["failures"])
+            self.assertEqual((report["min_second"], report["max_second"]), (10, 10))
+            self.assertEqual(report["overall"]["duration_us"], 600_000_000)
+            self.assertEqual(report["overall"]["requests"], 6000)
+            self.assertEqual(report["overall"]["p95_us"], 101)
+            self.assertEqual([r["requests"] for r in report["cycles"].values()], [1200] * 5)
+            (Path(tmp) / "window-us.txt").write_text("1000001\n")
+            with patch.multiple(soak, CLIENTS=("a", "b"), CLIENT_RPS=5, RPS=10):
+                with self.assertRaisesRegex(ValueError, "entire measurement window"):
+                    soak.analyze(Path(tmp))
+
+    def test_one_v3_error_fails_the_whole_soak(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = self.replay(Path(tmp), fault=True)
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["overall"]["errors"], 1)
+            self.assertEqual(report["phases"]["3-rejected"]["errors"], 1)
+            self.assertEqual(report["examples"][0]["client"], "b")
