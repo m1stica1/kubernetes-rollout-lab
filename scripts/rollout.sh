@@ -25,6 +25,8 @@ load_dir=${LOAD_DIR:-"artifacts/$cluster"}
 load_pids=()
 phase_fds=()
 sampler=
+publisher=
+forwarder=
 stop_sampler() {
   if [[ -n "$sampler" ]]; then
     kill -TERM "$sampler" 2>/dev/null || true
@@ -36,6 +38,14 @@ cleanup() {
   result=$?
   trap - EXIT
   stop_sampler
+  if [[ -n "$publisher" ]]; then
+    touch "$tmp/stop-metrics"
+    wait "$publisher" || true
+  fi
+  if [[ -n "$forwarder" ]]; then
+    kill "$forwarder" 2>/dev/null || true
+    wait "$forwarder" || true
+  fi
   if (( ${#load_pids[@]} )); then
     signal_phase stop || true
     for pid in "${load_pids[@]}"; do
@@ -118,6 +128,36 @@ stamp() { python3 -S -c 'import time; print(time.monotonic_ns() // 1000)'; }
 probe() { n exec -i pod/client -- python - "$1" 12 < scripts/check_service.py; }
 client_args=()
 if (( soak )); then
+  if [[ -e "$load_dir/window-us.txt" || -e "$load_dir/live.jsonl" ]]; then
+    echo "Choose a fresh LOAD_DIR for each soak" >&2
+    exit 1
+  fi
+  n create configmap rollout-dashboards --from-file=monitoring/dashboards
+  n create configmap exporter-code --from-file=monitoring/serve.py
+  sed "s|rollout-lab:v1|$image:v1|g" monitoring/manifests.yaml | k apply -f -
+  for app in exporter prometheus grafana; do
+    if ! n rollout status "deployment/$app" --timeout=150s; then
+      n get pods -o wide
+      n get events --sort-by=.lastTimestamp | tail -n 25
+      n logs "deployment/$app" --tail=20 || true
+      exit 1
+    fi
+  done
+  # A single loopback port reaches both dashboard APIs and the Grafana data source.
+  kubectl --kubeconfig "$config" --context "kind-$cluster" --namespace rollout-lab \
+    port-forward --address 127.0.0.1 service/grafana :3000 > "$tmp/forward.log" 2>&1 &
+  forwarder=$!
+  for ((i=0; i<100; i++)); do
+    grafana_port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$tmp/forward.log")
+    if [[ -n "$grafana_port" ]]; then break; fi
+    sleep 0.1
+  done
+  [[ -n "$grafana_port" ]] || { cat "$tmp/forward.log" >&2; exit 1; }
+  capacity=$(docker exec "$node" cat /proc/sys/net/netfilter/nf_conntrack_max)
+  python3 scripts/live_metrics.py "$load_dir" "$capacity" "$tmp/stop-metrics" | \
+    n exec -i deployment/exporter -- python -u /monitor/serve.py publish &
+  publisher=$!
+  python3 scripts/check_monitoring.py ready "$grafana_port" "$load_dir"
   # The soak measures an already serving application. The normal check retains cold start.
   apply_v1
   client_args+=(--soak)
@@ -242,6 +282,9 @@ run_cycle() {
   n exec -i pod/client -- python - "$candidate_ip" < scripts/probe_candidate.py
   probe v2
   # Kubernetes reports failure; it does not revert the Deployment automatically.
+  if (( soak )); then
+    python3 scripts/check_monitoring.py live "$grafana_port" "$load_dir" "$cycle"
+  fi
   step rollback
   # On the Linux CI runner the clients share the host monotonic clock. Log the
   # short command window separately from the full rollback through v3 deletion.
@@ -268,7 +311,7 @@ cycles=1
 if (( soak )); then
   cycles=5
   wait_for_endpoints v1
-  python3 scripts/soak_resources.py "$node" "$load_dir" &
+  python3 scripts/soak_resources.py "$node" "$load_dir" "$config" &
   sampler=$!
 fi
 signal_phase startup
@@ -277,6 +320,8 @@ if (( soak )); then
   # All ten client clocks and this Linux runner use the same monotonic timebase.
   start_us=$(stamp)
   echo "$start_us" > "$load_dir/window-us.txt"
+  python3 -c 'import sys,time; print((time.time_ns() - time.monotonic_ns() + int(sys.argv[1])*1000)//1000000)' \
+    "$start_us" > "$load_dir/start-ms.txt"
 else
   apply_v1
 fi
@@ -305,7 +350,15 @@ done
 load_pids=()
 for fd in "${phase_fds[@]}"; do exec {fd}>&-; done
 if (( soak )); then
+  wait "$publisher"
+  publisher=
   python3 scripts/analyze_soak.py "$load_dir"
+  python3 scripts/check_monitoring.py verify "$grafana_port" "$load_dir"
+  if [[ ${CAPTURE_GRAFANA:-0} == 1 ]]; then
+    start_ms=$(cat "$load_dir/start-ms.txt")
+    python3 scripts/capture_grafana.py "$grafana_port" "$load_dir" "$start_ms" "$((start_ms+600000))" \
+      || echo "Grafana screenshot unavailable. See the dashboard query evidence."
+  fi
 else
   python3 scripts/merge_load.py "$load_dir"
   python3 scripts/analyze_load.py "$load_dir/requests.jsonl" "$load_dir/load.json"

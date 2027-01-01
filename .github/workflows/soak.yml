@@ -8,6 +8,7 @@ on:
       - '.github/workflows/soak.yml'
       - 'scripts/**'
       - 'manifests/**'
+      - 'monitoring/**'
       - 'app.py'
       - 'Dockerfile'
       - 'releases/**'
@@ -49,6 +50,7 @@ jobs:
         shell: bash
         env:
           LOAD_DIR: ${{ runner.temp }}/soak
+          CAPTURE_GRAFANA: "1"
         run: |
           set -euo pipefail
           mkdir -p "$LOAD_DIR"
@@ -66,6 +68,12 @@ jobs:
             ${{ runner.temp }}/soak/seconds.csv
             ${{ runner.temp }}/soak/window-us.txt
             ${{ runner.temp }}/soak/resources.csv
+            ${{ runner.temp }}/soak/pods.csv
+            ${{ runner.temp }}/soak/live.jsonl
+            ${{ runner.temp }}/soak/start-ms.txt
+            ${{ runner.temp }}/soak/monitoring.json
+            ${{ runner.temp }}/soak/panels.csv
+            ${{ runner.temp }}/soak/*.png
             ${{ runner.temp }}/soak/rollout.log
           if-no-files-found: error
           retention-days: 14
