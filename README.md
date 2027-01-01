@@ -4,9 +4,11 @@
 
 What happens when a new Pod starts but fails its readiness probe? This AI-assisted learning lab rolls out three releases in a local kind cluster. An in-cluster client compares the failing Pod’s health response with the version clients receive through the Service.
 
-[Architecture](#architecture) · [Continuous load](#continuous-load) · [Monitoring](#prometheus-and-grafana) · [Alerts](#alertmanager) · [SLOs](#slos-and-error-budgets) · [Auto rollback](#automatic-rollback) · [Ten-minute soak](#ten-minute-soak-test) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
+[Architecture](#architecture) · [Argo canary](#canary-deployment) · [Continuous load](#continuous-load) · [Monitoring](#prometheus-and-grafana) · [Alerts](#alertmanager) · [SLOs](#slos-and-error-budgets) · [Auto rollback](#automatic-rollback) · [Ten-minute soak](#ten-minute-soak-test) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
 
 ## Architecture
+
+The diagram shows the Deployment scenario. The [canary architecture](docs/canary.md) uses Argo Rollouts with the same Service, clients and Prometheus metrics.
 
 <a name="design-decisions"></a>
 
@@ -34,6 +36,14 @@ The [workload manifest](manifests/workload.yaml) gives the Deployment two replic
 - **Routing.** The client [requests `/version` through the ClusterIP Service](scripts/check_service.py) and [checks v3 directly](scripts/probe_candidate.py) by Pod IP. These paths answer different questions about availability and candidate health.
 - **Soak rollback.** [The controller](scripts/burn_rollback.py) requires a fresh candidate alert, matching live measurements and an unchanged deployment generation. The ten-minute test exercises this path five times.
 - **Standard rollback.** In the shorter check Kubernetes reports the stalled rollout after a 45-second progress deadline. The [runner](scripts/rollout.sh) checks [Deployment status](scripts/check_state.py) and [Pod and EndpointSlice data](scripts/check_candidate.py) before explicitly running `kubectl rollout undo`. The Deployment controller does not initiate the rollback.
+
+## Canary deployment
+
+[Soak #7](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53213174404) verified an Argo Rollouts release from v1 to v2 under continuous load. The four target weights were **5% → 25% → 50% → 100%**. The clients measured **5.041% → 25.013% → 50.162% → 100%** v2 responses in separate 36-second windows. All four Prometheus analyses passed. Argo then aborted the unhealthy v3 release while all 20 ready endpoints continued serving v2.
+
+The 600-second test targeted 5,000 requests/s and averaged **4,998.158 requests/s**. All **2,998,895 requests** returned the expected response. Client p95 was **0.657 ms** and p99 was **2.542 ms**.
+
+[Architecture and gate thresholds](docs/canary.md) · [Measured splits](docs/canary.md#verified-run) · [Grafana capture](evidence/canary-53213174404-service.png) · [Evidence](evidence/canary-53213174404.json) · [Run and replay](docs/canary.md#reproduce)
 
 ## Continuous load
 
@@ -120,11 +130,13 @@ Ten clients started **3,000,000 requests in 600 seconds** at 5000.000 requests/s
 
 ## Ten-minute soak test
 
-The [soak workflow](.github/workflows/soak.yml) starts monitoring and the isolated alert drill. It keeps the same ten clients and the same ClusterIP for **600 seconds at a target of 5,000 requests/s**. It starts the measurement after both v1 endpoints are ready and all ten clients have made their first request. The regular rollout check still covers cold start.
+The default `deployment` scenario exercises five guarded rollbacks. Choose [`canary`](docs/canary.md) for a staged v2 release and an Argo-driven abort of v3.
 
-Each of five cycles has a 120-second budget. The runner promotes v1 to v2, waits for the old endpoints to drain, deploys unhealthy v3 and checks Pod health and Service routing. The runner waits for the [burn alert](docs/automatic-rollback.md), restores the recorded v2 image, verifies that v3 is gone and keeps traffic flowing to v2 for the rest of the interval. Cycles 2–5 also include the rolling return to v1. A direct HTTP 503 from the v3 Pod is required. Any HTTP 503 through the Service fails the test.
+The [soak workflow](.github/workflows/soak.yml) starts monitoring and the isolated alert drill. It keeps the same ten clients and the same ClusterIP for **600 seconds at a target of 5,000 requests/s**. It starts the measurement after all v1 endpoints are ready and all ten clients have made their first request. The regular rollout check still covers cold start.
 
-The [streaming analyzer](scripts/analyze_soak.py) orders each client's requests by start sequence, then merges all ten sources using their shared Linux monotonic clock. It verifies all 39 phases, including four returns to v1. The ten-minute report covers starts in the half-open interval `[start, start + 600 s)`. Requests outside that interval still undergo response checks. The clients allow 750 seconds for coordination and shutdown. A missing sequence, unexpected version, timeout, request gap over 250 ms or rate below 95% of the target fails the check. The rate threshold applies to each phase and the complete window, both per client and in aggregate. The CSV shows the observed rate for each individual second.
+In the default scenario, each of five cycles has a 120-second budget. The runner promotes v1 to v2, waits for the old endpoints to drain, deploys unhealthy v3 and checks Pod health and Service routing. The runner waits for the [burn alert](docs/automatic-rollback.md), restores the recorded v2 image, verifies that v3 is gone and keeps traffic flowing to v2 for the rest of the interval. Cycles 2–5 also include the rolling return to v1. A direct HTTP 503 from the v3 Pod is required. Any HTTP 503 through the Service fails the test.
+
+The [streaming analyzer](scripts/analyze_soak.py) orders each client's requests by start sequence, then merges all ten sources using their shared Linux monotonic clock. In the Deployment test it verifies all 39 phases, including four returns to v1. The ten-minute report covers starts in the half-open interval `[start, start + 600 s)`. Requests outside that interval still undergo response checks. The clients allow 750 seconds for coordination and shutdown. A missing sequence, unexpected version, timeout, request gap over 250 ms or rate below 95% of the target fails the check. The rate threshold applies to each phase and the complete window, both per client and in aggregate. The CSV shows the observed rate for each individual second.
 
 ### Baseline before monitoring
 
@@ -147,7 +159,7 @@ The node sampler recorded 61 observations. Mean CPU usage was 1.245 cores and th
 
 ### Run and replay
 
-Select **Run workflow** in [Actions → Kubernetes soak test](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml). Changes to the runner, workload, monitoring stack or workflow on `soak/**` branches also trigger this test. For a local run, use `bash scripts/rollout.sh --soak` on a Linux host sharing a monotonic clock with the kind node.
+For the Deployment scenario, keep the default choice when you select **Run workflow** in [Actions → Kubernetes soak test](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml). Changes to the runner, workload, monitoring stack or workflow on `soak/**` branches also trigger this test. The same paths on `canary/**` trigger the [Argo scenario](docs/canary.md#reproduce). For a local Deployment run, use `bash scripts/rollout.sh --soak` on a Linux host sharing a monotonic clock with the kind node.
 
 GitHub retains four artifacts for 14 days. `soak-results` contains the summary, one-second counts, measurement start, [automatic rollback evidence](docs/automatic-rollback.md#reproduce) and rollout log. When the node exposes a private cgroup v2 namespace, `resources.csv` includes ten-second CPU averages, memory including cache and connection tracking counts for the whole node, including the control plane and clients. The three `soak-clients-*` archives hold all ten raw request logs. Unpack all four into the same empty directory and replay at the tested commit.
 
@@ -182,7 +194,7 @@ bash scripts/rollout.sh
 
 The runner creates a uniquely named [single-node cluster](manifests/kind.yaml), uses a dedicated kubeconfig and loads three locally built images. The API binds to loopback. The app is accessible inside the cluster through a ClusterIP Service. No cloud account or external load balancer is required.
 
-The standard run expects a v3 progress-deadline error. The soak uses the burn alert instead. Look for the final `PASS` line and exit code `0`. By default the runner removes its cluster, image tags and temporary kubeconfig at exit.
+The standard run expects a v3 progress-deadline error. The Deployment soak uses the burn alert. The canary soak uses Argo AnalysisRuns. Look for the final `PASS` line and exit code `0`. By default the runner removes its cluster, image tags and temporary kubeconfig at exit.
 
 The runner saves a summary and the request stream in `artifacts/<cluster-name>/`. To choose a new output directory, set `LOAD_DIR` before running the script. To replay a downloaded artifact, use the code at the tested commit and unpack the files into the repository root.
 
@@ -262,8 +274,8 @@ The runner required the exact v3 response `{"version":"v3","status":"unhealthy"}
 
 ## Scope and limitations
 
-- The test measures ten clients and one ClusterIP Service on a single-node kind cluster. An outage between requests could go undetected. The four 12-request checks remain independent assertions at specific points in the rollout.
-- CI verifies the kind and kubectl binaries by SHA-256 and pins the Kubernetes node image by digest. The lab builds the application images locally with unique tags. All lab containers run as non-root with read-only root filesystems, dropped capabilities, explicit resource limits and automatic service account token mounting disabled.
+- The test measures ten clients and one ClusterIP Service on a single-node kind cluster. An outage between requests could go undetected. The 12-request spot checks remain independent assertions at specific points in the rollout.
+- CI verifies the kind and kubectl binaries by SHA-256 and pins the Kubernetes node image by digest. The lab builds the application images locally with unique tags. Application and client containers run as non-root with read-only root filesystems, dropped capabilities, explicit resource limits and automatic service account token mounting disabled. The optional Argo controller uses the upstream cluster permissions in the temporary cluster.
 - This is a learning project. In a declarative deployment, reconcile the rollback with the desired state in source control.
 
 [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment) · [Readiness probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) · [kind quick start](https://kind.sigs.k8s.io/docs/user/quick-start/)

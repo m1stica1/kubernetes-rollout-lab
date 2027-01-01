@@ -1,0 +1,570 @@
+{
+  "workflow": "https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53213174404",
+  "run": 53213174404,
+  "commit": "5826b8a041adaf333ec144fb92fc61a769bb0ede",
+  "controller": "Argo Rollouts v1.11.0",
+  "analysis": {
+    "steps": [
+      {
+        "weight": 5,
+        "run": "demo-c65b8dc-2-2",
+        "metrics": {
+          "request-rate": [
+            5031.111111111111,
+            5013.333333333334,
+            4977.777777777778
+          ],
+          "service-success": [
+            1,
+            1,
+            1
+          ],
+          "latency-sli": [
+            0.999922703180212,
+            0.9999445921985815,
+            0.9999553571428571
+          ],
+          "canary-success": [
+            1,
+            1,
+            1
+          ],
+          "canary-share": [
+            4.962455830388693,
+            4.961214539007091,
+            4.975446428571429
+          ]
+        }
+      },
+      {
+        "weight": 25,
+        "run": "demo-c65b8dc-2-5",
+        "metrics": {
+          "latency-sli": [
+            0.9997650375939849,
+            0.9999776705966418,
+            1
+          ],
+          "canary-success": [
+            1,
+            1,
+            1
+          ],
+          "request-rate": [
+            4965.333333333334,
+            4976,
+            5031.111111111111
+          ],
+          "canary-share": [
+            24.937343358395992,
+            24.775589496248664,
+            25.08833922261484
+          ],
+          "service-success": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "weight": 50,
+        "run": "demo-c65b8dc-2-8",
+        "metrics": {
+          "request-rate": [
+            4967.111111111111,
+            5031.111111111111,
+            4974.222222222223
+          ],
+          "canary-share": [
+            49.88256084466714,
+            49.94368374558304,
+            49.996649392423166
+          ],
+          "service-success": [
+            1,
+            1,
+            1
+          ],
+          "canary-success": [
+            1,
+            1,
+            1
+          ],
+          "latency-sli": [
+            1,
+            0.9996135159010601,
+            0.9994974088634739
+          ]
+        }
+      },
+      {
+        "weight": 100,
+        "run": "demo-c65b8dc-2-11",
+        "metrics": {
+          "canary-share": [
+            100,
+            100,
+            100
+          ],
+          "latency-sli": [
+            0.9999553730810425,
+            0.999922703180212,
+            0.9999330835117772
+          ],
+          "canary-success": [
+            1,
+            1,
+            1
+          ],
+          "request-rate": [
+            4979.555555555556,
+            5031.111111111111,
+            4981.333333333334
+          ],
+          "service-success": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    ],
+    "background": {
+      "v2": {
+        "run": "demo-c65b8dc-2",
+        "phase": "Successful",
+        "measurements": 73,
+        "final_failures": 0
+      },
+      "v3": {
+        "run": "demo-66f6bb7b7d-3",
+        "phase": "Failed",
+        "measurements": 3,
+        "final_failures": 31
+      }
+    },
+    "stable": "c65b8dc",
+    "rejected": "66f6bb7b7d"
+  },
+  "traffic": {
+    "status": "passed",
+    "failures": [],
+    "target_rps": 5000,
+    "stages": [
+      {
+        "weight": 5,
+        "start_us": 167585039,
+        "end_us": 203585125,
+        "v2_percent": 5.040556,
+        "requests": 180000,
+        "errors": 0,
+        "versions": {
+          "v1": 170927,
+          "v2": 9073
+        },
+        "duration_us": 36000086,
+        "rps": 4999.988,
+        "p50_us": 196,
+        "p95_us": 421,
+        "p99_us": 1038
+      },
+      {
+        "weight": 25,
+        "start_us": 256718484,
+        "end_us": 292718565,
+        "v2_percent": 25.013194,
+        "requests": 180001,
+        "errors": 0,
+        "versions": {
+          "v1": 134977,
+          "v2": 45024
+        },
+        "duration_us": 36000081,
+        "rps": 5000.017,
+        "p50_us": 198,
+        "p95_us": 369,
+        "p99_us": 932
+      },
+      {
+        "weight": 50,
+        "start_us": 345959373,
+        "end_us": 381959454,
+        "v2_percent": 50.162222,
+        "requests": 180000,
+        "errors": 0,
+        "versions": {
+          "v1": 89708,
+          "v2": 90292
+        },
+        "duration_us": 36000081,
+        "rps": 4999.989,
+        "p50_us": 208,
+        "p95_us": 483,
+        "p99_us": 1211
+      },
+      {
+        "weight": 100,
+        "start_us": 440904794,
+        "end_us": 476904890,
+        "v2_percent": 100,
+        "requests": 180000,
+        "errors": 0,
+        "versions": {
+          "v2": 180000,
+          "v1": 0
+        },
+        "duration_us": 36000096,
+        "rps": 4999.987,
+        "p50_us": 203,
+        "p95_us": 450,
+        "p99_us": 1061
+      }
+    ]
+  },
+  "soak": {
+    "failures": [],
+    "examples": [],
+    "start_us": 141962254,
+    "target_rps": 5000,
+    "max_gap_us": 4565,
+    "outside_window": 2749,
+    "outside_errors": 0,
+    "min_second": 4470,
+    "max_second": 5156,
+    "overall": {
+      "requests": 2998895,
+      "errors": 0,
+      "versions": {
+        "v1": 1078397,
+        "v2": 1920498
+      },
+      "duration_us": 600000000,
+      "rps": 4998.158,
+      "p50_us": 204,
+      "p95_us": 657,
+      "p99_us": 2542
+    },
+    "slo": {
+      "availability": {
+        "requests": 2998895,
+        "good": 2998895,
+        "bad": 0,
+        "target": 0.999,
+        "sli": 1,
+        "allowed_bad": 2998,
+        "remaining_bad": 2998,
+        "remaining_ratio": 1,
+        "burn_rate": 0,
+        "met": true
+      },
+      "latency": {
+        "requests": 2998895,
+        "good": 2996204,
+        "bad": 2691,
+        "target": 0.99,
+        "sli": 0.9991026694832597,
+        "allowed_bad": 29988,
+        "remaining_bad": 27297,
+        "remaining_ratio": 0.9102669483259668,
+        "burn_rate": 0.08973305167403327,
+        "met": true
+      }
+    },
+    "phases": {
+      "startup": {
+        "offset_us": 0,
+        "requests": 79102,
+        "errors": 0,
+        "versions": {
+          "v1": 79102
+        },
+        "duration_us": 15820808,
+        "rps": 4999.871,
+        "p50_us": 194,
+        "p95_us": 425,
+        "p99_us": 1013
+      },
+      "1-promote": {
+        "offset_us": 15820808,
+        "requests": 1809142,
+        "errors": 0,
+        "versions": {
+          "v1": 999295,
+          "v2": 809847
+        },
+        "duration_us": 362049321,
+        "rps": 4996.949,
+        "p50_us": 206,
+        "p95_us": 730,
+        "p99_us": 3278
+      },
+      "1-v2": {
+        "offset_us": 377870129,
+        "requests": 18154,
+        "errors": 0,
+        "versions": {
+          "v2": 18154
+        },
+        "duration_us": 3630984,
+        "rps": 4999.747,
+        "p50_us": 205,
+        "p95_us": 720,
+        "p99_us": 2026
+      },
+      "1-rejected": {
+        "offset_us": 381501113,
+        "requests": 83524,
+        "errors": 0,
+        "versions": {
+          "v2": 83524
+        },
+        "duration_us": 16705719,
+        "rps": 4999.725,
+        "p50_us": 217,
+        "p95_us": 1277,
+        "p99_us": 4075
+      },
+      "1-restored": {
+        "offset_us": 398206832,
+        "requests": 1008973,
+        "errors": 0,
+        "versions": {
+          "v2": 1008973
+        },
+        "duration_us": 201793168,
+        "rps": 5000.035,
+        "p50_us": 201,
+        "p95_us": 540,
+        "p99_us": 1294
+      }
+    },
+    "status": "passed"
+  },
+  "proof": {
+    "requests": 2998895,
+    "slow": 2691,
+    "maximum_us": 73789,
+    "windows": [
+      {
+        "weight": 5,
+        "start_ms": 83940,
+        "finish_ms": 103940
+      },
+      {
+        "weight": 25,
+        "start_ms": 172940,
+        "finish_ms": 192940
+      },
+      {
+        "weight": 50,
+        "start_ms": 261940,
+        "finish_ms": 281940
+      },
+      {
+        "weight": 100,
+        "start_ms": 356940,
+        "finish_ms": 376940
+      }
+    ],
+    "abort_measurement_ms": 390940,
+    "first_v3_503_ms": 384474,
+    "total_direct_v3_503": 58,
+    "last_probe_version": "v2"
+  },
+  "monitoring": {
+    "requests": 2998895,
+    "errors": 0,
+    "panels": 27,
+    "targets": 58,
+    "samples": 300,
+    "max_scrape_gap_s": 2.003000020980835,
+    "live": [
+      {
+        "weight": 5,
+        "v2_endpoints": 1,
+        "rps": 5013.333333333334,
+        "v2_percent": 5.026595744680852
+      },
+      {
+        "weight": 25,
+        "v2_endpoints": 5,
+        "rps": 5024,
+        "v2_percent": 25.05750176928521
+      },
+      {
+        "weight": 50,
+        "v2_endpoints": 10,
+        "rps": 4961.777777777778,
+        "v2_percent": 50.31126836259405
+      },
+      {
+        "weight": 100,
+        "v2_endpoints": 20,
+        "rps": 4970.666666666667,
+        "v2_percent": 100
+      }
+    ]
+  },
+  "slo_incidents": [
+    {
+      "phase": "outage",
+      "alert": "AvailabilityFastBurn",
+      "slo": "availability",
+      "short_s": 10,
+      "long_s": 60,
+      "threshold": 14.4,
+      "short_at_fire": 754.235874,
+      "long_at_fire": 104.480162,
+      "short_at_clear": 0,
+      "long_at_clear": 688.07403,
+      "firing_samples": 21,
+      "firing_ms": 8632,
+      "recovery_ms": 10647,
+      "fingerprint": "f844da1d06436863"
+    },
+    {
+      "phase": "errors",
+      "alert": "AvailabilityFastBurn",
+      "slo": "availability",
+      "short_s": 10,
+      "long_s": 60,
+      "threshold": 14.4,
+      "short_at_fire": 100,
+      "long_at_fire": 22.413793,
+      "short_at_clear": 12.5,
+      "long_at_clear": 68.965517,
+      "firing_samples": 17,
+      "firing_ms": 14629,
+      "recovery_ms": 7637,
+      "fingerprint": "f844da1d06436863"
+    },
+    {
+      "phase": "errors",
+      "alert": "AvailabilitySlowBurn",
+      "slo": "availability",
+      "short_s": 30,
+      "long_s": 180,
+      "threshold": 6,
+      "short_at_fire": 25,
+      "long_at_fire": 228.219336,
+      "short_at_clear": 3.571429,
+      "long_at_clear": 89.325843,
+      "firing_samples": 30,
+      "firing_ms": 8628,
+      "recovery_ms": 28647,
+      "fingerprint": "ebcb4b3715ad5dbb"
+    },
+    {
+      "phase": "latency",
+      "alert": "LatencyFastBurn",
+      "slo": "latency",
+      "short_s": 10,
+      "long_s": 60,
+      "threshold": 14.4,
+      "short_at_fire": 100,
+      "long_at_fire": 21.070812,
+      "short_at_clear": 2.5,
+      "long_at_clear": 69.310345,
+      "firing_samples": 18,
+      "firing_ms": 14633,
+      "recovery_ms": 10642,
+      "fingerprint": "aab06942f6ce462b"
+    },
+    {
+      "phase": "latency",
+      "alert": "LatencySlowBurn",
+      "slo": "latency",
+      "short_s": 30,
+      "long_s": 180,
+      "threshold": 6,
+      "short_at_fire": 43.010753,
+      "long_at_fire": 8.487915,
+      "short_at_clear": 1.785714,
+      "long_at_clear": 23.932584,
+      "firing_samples": 28,
+      "firing_ms": 14633,
+      "recovery_ms": 31646,
+      "fingerprint": "54d0db7e01c9da6d"
+    }
+  ],
+  "abort": {
+    "phase": "Degraded",
+    "stableRS": "c65b8dc",
+    "currentPodHash": "66f6bb7b7d",
+    "conditions": [
+      {
+        "lastTransitionTime": "2027-01-01T23:02:48Z",
+        "lastUpdateTime": "2027-01-01T23:02:48Z",
+        "message": "Rollout has minimum availability",
+        "reason": "AvailableReason",
+        "status": "True",
+        "type": "Available"
+      },
+      {
+        "lastTransitionTime": "2027-01-01T23:08:48Z",
+        "lastUpdateTime": "2027-01-01T23:08:48Z",
+        "message": "Rollout is paused",
+        "reason": "RolloutPaused",
+        "status": "False",
+        "type": "Paused"
+      },
+      {
+        "lastTransitionTime": "2027-01-01T23:09:12Z",
+        "lastUpdateTime": "2027-01-01T23:09:12Z",
+        "message": "Rollout is not healthy",
+        "reason": "RolloutHealthy",
+        "status": "False",
+        "type": "Healthy"
+      },
+      {
+        "lastTransitionTime": "2027-01-01T23:09:12Z",
+        "lastUpdateTime": "2027-01-01T23:09:12Z",
+        "message": "RolloutCompleted",
+        "reason": "RolloutCompleted",
+        "status": "False",
+        "type": "Completed"
+      },
+      {
+        "lastTransitionTime": "2027-01-01T23:09:22Z",
+        "lastUpdateTime": "2027-01-01T23:09:22Z",
+        "message": "Rollout aborted update to revision 3: Background analysis phase error/failed: Metric \"v3-failures\" assessed Failed due to failed (1) > failureLimit (0)",
+        "reason": "RolloutAborted",
+        "status": "False",
+        "type": "Progressing"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "weight": 5,
+      "v2_endpoints": 1,
+      "start_us": 167585039,
+      "end_us": 203585125
+    },
+    {
+      "weight": 25,
+      "v2_endpoints": 5,
+      "start_us": 256718484,
+      "end_us": 292718565
+    },
+    {
+      "weight": 50,
+      "v2_endpoints": 10,
+      "start_us": 345959373,
+      "end_us": 381959454
+    },
+    {
+      "weight": 100,
+      "v2_endpoints": 20,
+      "start_us": 440904794,
+      "end_us": 476904890
+    }
+  ],
+  "artifacts_sha256": {
+    "soak-clients-b": "e6aa2d7eb7d6db9d9543425c1db921c58a8f2aaf3ad1a0eb55277fd1e0ecaf6c",
+    "soak-clients-a": "03c25cbd0f3e35151ca15e47b3a9747b94beda9e5852a8052d431ba96772c220",
+    "soak-clients-c": "f9b355d0c54101520d04b2d6195cfd89fa005f452dbdbbdb38945f850f1dae4e",
+    "soak-results": "bd244b9ae93b7af2f8c75410a4fe52bed7e34ca9e5919c9842265f9edb78961b"
+  }
+}

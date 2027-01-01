@@ -3,10 +3,12 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 soak=0
+canary=0
 case "${1:-}" in
   --soak) soak=1 ;;
+  --canary) soak=1; canary=1 ;;
   "") ;;
-  *) echo "Usage: bash scripts/rollout.sh [--soak]" >&2; exit 2 ;;
+  *) echo "Usage: bash scripts/rollout.sh [--soak|--canary]" >&2; exit 2 ;;
 esac
 for cmd in docker kind kubectl python3; do
   command -v "$cmd" >/dev/null || { echo "Missing prerequisite: $cmd" >&2; exit 1; }
@@ -37,6 +39,12 @@ stop_sampler() {
 cleanup() {
   result=$?
   trap - EXIT
+  if (( canary && result != 0 )) && declare -F n >/dev/null; then
+    n get pods,rollouts,analysisruns -o wide || true
+    n get analysisruns -o json > "$load_dir/argo-debug.json" || true
+    n get events --sort-by=.lastTimestamp | tail -n 25 || true
+    k -n argo-rollouts logs deployment/argo-rollouts --tail=35 || true
+  fi
   stop_sampler
   if [[ -n "$publisher" ]]; then
     touch "$tmp/stop-metrics"
@@ -166,7 +174,12 @@ if (( soak )); then
   publisher=$!
   python3 scripts/check_monitoring.py ready "$grafana_port" "$load_dir"
   # The soak measures an already serving application. The normal check retains cold start.
-  apply_v1
+  if (( canary )); then
+    source scripts/canary.sh
+    install_canary
+  else
+    apply_v1
+  fi
   n exec deployment/exporter -- python /monitor/serve.py baseline
   client_args+=(--soak)
 fi
@@ -349,8 +362,10 @@ if [c["image"] for c in containers if c["name"] == "web"] != [sys.argv[1]]:
 }
 cycles=1
 if (( soak )); then
-  cycles=5
-  wait_for_endpoints v1
+  if (( ! canary )); then
+    cycles=5
+    wait_for_endpoints v1
+  fi
   python3 scripts/soak_resources.py "$node" "$load_dir" "$config" &
   sampler=$!
 fi
@@ -373,19 +388,19 @@ marker.replace("/drill/start-ms.txt")
 else
   apply_v1
 fi
-for ((cycle=1; cycle<=cycles; cycle++)); do
-  echo "Starting rollout cycle $cycle of $cycles"
-  run_cycle
-  if (( soak )); then
-    echo "Verified cycle $cycle through rollback"
-    # Hold the restored release under load. Deadlines are absolute to avoid drift.
-    python3 - "$start_us" "$cycle" <<'PY'
-import sys, time
-deadline = int(sys.argv[1]) / 1e6 + 120 * int(sys.argv[2])
-time.sleep(max(0, deadline - time.monotonic()))
-PY
-  fi
-done
+if (( canary )); then
+  run_canary
+else
+  for ((cycle=1; cycle<=cycles; cycle++)); do
+    echo "Starting rollout cycle $cycle of $cycles"
+    run_cycle
+    if (( soak )); then
+      echo "Verified cycle $cycle through rollback"
+      # Hold the restored release under load. Deadlines are absolute to avoid drift.
+      python3 -c 'import sys,time; time.sleep(max(0, int(sys.argv[1])/1e6 + 120*int(sys.argv[2]) - time.monotonic()))' "$start_us" "$cycle"
+    fi
+  done
+fi
 phase stop
 stop_sampler
 docker exec "$node" sh -ec 'echo "Node conntrack entries after recording $(cat /proc/sys/net/netfilter/nf_conntrack_count)"'
@@ -403,10 +418,15 @@ if (( soak )); then
   n exec deployment/alert-receiver -- cat /events/notifications.jsonl > "$load_dir/notifications.jsonl"
   n exec deployment/alert-drill -- cat /drill/phases.jsonl > "$load_dir/drill.jsonl"
   n exec deployment/exporter -- cat /snapshots/probes.jsonl > "$load_dir/probes.jsonl"
-  python3 scripts/check_rollback.py "$grafana_port" "$load_dir"
+  if (( canary )); then
+    python3 scripts/analyze_canary.py "$load_dir"
+    python3 scripts/check_monitoring.py canary "$grafana_port" "$load_dir"
+  else
+    python3 scripts/check_rollback.py "$grafana_port" "$load_dir"
+    python3 scripts/analyze_soak.py "$load_dir"
+    python3 scripts/check_monitoring.py verify "$grafana_port" "$load_dir"
+  fi
   python3 scripts/check_alerts.py "$grafana_port" "$load_dir"
-  python3 scripts/analyze_soak.py "$load_dir"
-  python3 scripts/check_monitoring.py verify "$grafana_port" "$load_dir"
   python3 scripts/check_slo.py "$grafana_port" "$load_dir"
   if [[ ${CAPTURE_GRAFANA:-0} == 1 ]]; then
     start_ms=$(cat "$load_dir/start-ms.txt")
@@ -418,4 +438,6 @@ else
   python3 scripts/analyze_load.py "$load_dir/requests.jsonl" "$load_dir/load.json"
 fi
 echo "Load evidence: $load_dir"
-echo 'PASS: healthy image rollout, failed readiness gate, Service checks, explicit rollback'
+if (( ! canary )); then
+  echo 'PASS: healthy image rollout, failed readiness gate, Service checks, explicit rollback'
+fi

@@ -1,0 +1,182 @@
+# The controller queries Prometheus from its own namespace. Each inline gate
+# requires three successful evaluations. Empty vectors and NaNs fail the gate.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: canary-gate
+  namespace: rollout-lab
+spec:
+  args:
+    - name: weight
+  metrics:
+    - name: request-rate
+      interval: 10s
+      count: 3
+      failureLimit: 0
+      successCondition: len(result) == 1 && result[0] >= 4750 && result[0] <= 5250
+      provider:
+        prometheus:
+          address: http://prometheus.rollout-lab.svc.cluster.local:9090
+          query: |
+            sum(rate(rollout_requests_total{job="rollout"}[20s]))
+              and on () (up{job="rollout"} == 1)
+              and on () (rollout_clients{job="rollout"} == 10)
+              and on () (rollout_window_active{job="rollout"} == 1)
+              and on () ((time() - rollout_snapshot_timestamp_seconds{job="rollout"} >= 0) < 6)
+    - name: service-success
+      interval: 10s
+      count: 3
+      failureLimit: 0
+      successCondition: len(result) == 1 && result[0] >= 0.999 && result[0] <= 1
+      provider:
+        prometheus:
+          address: http://prometheus.rollout-lab.svc.cluster.local:9090
+          query: |
+            sum(rate(rollout_requests_total{job="rollout",result="ok"}[20s]))
+            / sum(rate(rollout_requests_total{job="rollout"}[20s]))
+    - name: latency-sli
+      interval: 10s
+      count: 3
+      failureLimit: 0
+      successCondition: len(result) == 1 && result[0] >= 0.99 && result[0] <= 1
+      provider:
+        prometheus:
+          address: http://prometheus.rollout-lab.svc.cluster.local:9090
+          query: |
+            sum(rate(rollout_request_duration_seconds_bucket{job="rollout",le="0.01"}[20s]))
+            / sum(rate(rollout_request_duration_seconds_count{job="rollout"}[20s]))
+    - name: canary-success
+      interval: 10s
+      count: 3
+      failureLimit: 0
+      successCondition: len(result) == 1 && result[0] >= 0.999 && result[0] <= 1
+      provider:
+        prometheus:
+          address: http://prometheus.rollout-lab.svc.cluster.local:9090
+          query: |
+            sum(rate(rollout_requests_total{job="rollout",version="v2",result="ok"}[20s]))
+            / sum(rate(rollout_requests_total{job="rollout",version="v2"}[20s]))
+    - name: canary-share
+      interval: 10s
+      count: 3
+      failureLimit: 0
+      # Tolerate sampling variation on mixed stages. At 100% only v2 may respond.
+      successCondition: >-
+        len(result) == 1 &&
+        result[0] >= {{args.weight}} - 2 && result[0] <= {{args.weight}} + 2 &&
+        ({{args.weight}} != 100 || result[0] == 100)
+      provider:
+        prometheus:
+          address: http://prometheus.rollout-lab.svc.cluster.local:9090
+          query: |
+            100 * (
+              sum(rate(rollout_requests_total{job="rollout",version="v2"}[20s]))
+              / sum(rate(rollout_requests_total{job="rollout"}[20s]))
+            )
+---
+# An unready v3 cannot reach an inline gate. Observe the direct probe counter
+# from step zero so Argo can abort while all 20 stable endpoints still serve.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: release-health
+  namespace: rollout-lab
+spec:
+  measurementRetention:
+    - {metricName: v3-failures, limit: 150}
+  metrics:
+    - name: v3-failures
+      interval: 5s
+      failureLimit: 0
+      successCondition: len(result) == 1 && result[0] >= 0 && result[0] < 5
+      provider:
+        prometheus:
+          address: http://prometheus.rollout-lab.svc.cluster.local:9090
+          query: |
+            rollout_release_v3_failures{job="rollout"}
+              and (up{job="rollout"} == 1)
+              and ((time() - rollout_release_last_timestamp_seconds{job="rollout"} >= 0) < 6)
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: demo
+  namespace: rollout-lab
+spec:
+  replicas: 20
+  minReadySeconds: 2
+  revisionHistoryLimit: 3
+  progressDeadlineSeconds: 600
+  progressDeadlineAbort: false
+  analysis:
+    successfulRunHistoryLimit: 10
+    unsuccessfulRunHistoryLimit: 5
+  strategy:
+    canary:
+      maxUnavailable: 0
+      maxSurge: 5
+      analysis:
+        templates:
+          - templateName: release-health
+      # With one Service and 20 ready replicas, each Pod represents 5%.
+      # Wait for the old endpoints to drain before measuring each plateau.
+      steps:
+        - setWeight: 5
+        - pause: {duration: 65s}
+        - analysis:
+            templates: [{templateName: canary-gate}]
+            args: [{name: weight, value: "5"}]
+        - setWeight: 25
+        - pause: {duration: 65s}
+        - analysis:
+            templates: [{templateName: canary-gate}]
+            args: [{name: weight, value: "25"}]
+        - setWeight: 50
+        - pause: {duration: 65s}
+        - analysis:
+            templates: [{templateName: canary-gate}]
+            args: [{name: weight, value: "50"}]
+        - setWeight: 100
+        - pause: {duration: 65s}
+        - analysis:
+            templates: [{templateName: canary-gate}]
+            args: [{name: weight, value: "100"}]
+  selector:
+    matchLabels: {app: rollout-demo}
+  template:
+    metadata:
+      labels: {app: rollout-demo}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: web
+          image: rollout-lab:v1
+          imagePullPolicy: Never
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 1
+            periodSeconds: 2
+            timeoutSeconds: 1
+            failureThreshold: 2
+          resources:
+            requests: {cpu: 35m, memory: 32Mi}
+            limits: {cpu: 1000m, memory: 96Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]

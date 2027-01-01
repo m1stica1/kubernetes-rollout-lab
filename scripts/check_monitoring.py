@@ -126,11 +126,14 @@ def compare(api, report):
     return dict(versions=counters, requests=count, errors=errors, histogram_ms=estimates)
 
 
-def verify(api, folder):
+def verify(api, folder, *, canary=False):
     report = json.loads((folder / "soak.json").read_text())
     require(report["status"] == "passed", "Soak did not pass")
     live_checks = [json.loads(s) for s in (folder / "live.jsonl").read_text().splitlines()]
-    require([s["cycle"] for s in live_checks] == [1, 2, 3, 4, 5], "Incomplete live checks")
+    if canary:
+        require([r["weight"] for r in live_checks] == [5, 25, 50, 100], "Incomplete canary checks")
+    else:
+        require([s["cycle"] for s in live_checks] == [1, 2, 3, 4, 5], "Incomplete live checks")
     start = int((folder / "start-ms.txt").read_text()) / 1000
     data = compare(api, report)
     queries = api.dashboards()
@@ -173,7 +176,7 @@ if __name__ == "__main__":
         ready(api)
     elif mode == "live":
         live(api, Path(path), int(sys.argv[4]))
-    elif mode == "verify":
-        verify(api, Path(path))
+    elif mode in ("verify", "canary"):
+        verify(api, Path(path), canary=mode == "canary")
     else:
-        raise SystemExit("Expected ready, live or verify")
+        raise SystemExit("Expected ready, live, canary or verify")

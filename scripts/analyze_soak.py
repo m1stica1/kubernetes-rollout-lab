@@ -2,6 +2,7 @@
 from bisect import bisect_right
 from collections import Counter
 import csv
+from functools import partial
 import heapq
 from itertools import pairwise
 import json
@@ -70,7 +71,7 @@ def ordered_requests(lines):
         raise ValueError("Missing end marker")
 
 
-def markers(path, client):
+def markers(path, client, names=EXPECTED):
     # The first pass collects only boundaries. The full parser checks every line later.
     with path.open("rb") as stream:
         rows = [json.loads(line) for line in stream if b'"request"' not in line]
@@ -79,7 +80,7 @@ def markers(path, client):
             first["us"] != 0 or rows[-1]["event"] != "end"):
         raise ValueError(f"{client}: invalid identity, rate or framing")
     times = [first["origin_us"] + r["us"] for r in rows[:-1]]
-    if ([r["phase"] for r in rows[:-1]] != [*EXPECTED, "stop"] or
+    if ([r["phase"] for r in rows[:-1]] != [*names, "stop"] or
             any(a >= b for a, b in pairwise(times))):
         raise ValueError(f"{client}: missing or unordered markers")
     return times
@@ -90,11 +91,10 @@ def check_rate(count, duration, target, label, failures):
         failures.append(f"{label} below 95% of {target} requests/s")
 
 
-def client_rows(path, client, times, start, end, clients, failures):
+def client_rows(path, client, times, start, end, clients, failures, names=tuple(EXPECTED)):
     counts = Counter()
     previous = times[0]
     gap = total = measured = 0
-    names = list(EXPECTED)
     with path.open(encoding="utf-8") as source:
         for row in ordered_requests(map(json.loads, source)):
             t = times[0] + row["us"]
@@ -160,11 +160,15 @@ class Stats:
         return result
 
 
-def analyze(folder):
+def replay(folder, names=None, windows=()):
+    """Replay the requested phases and any ordered (phase, start_us, end_us) windows."""
+    read_rows = client_rows if names is None else partial(client_rows, names=names)
+    if names is None:
+        names = list(EXPECTED)
     start = int((folder / "window-us.txt").read_text())
     end = start + SECONDS * SECOND
     paths = {c: folder / f"{c}.jsonl" for c in CLIENTS}
-    timelines = {c: markers(path, c) for c, path in paths.items()}
+    timelines = {c: markers(path, c, names) for c, path in paths.items()}
     columns = list(zip(*timelines.values()))
     if max(columns[0]) > start or min(columns[-1]) < end:
         raise ValueError("Not all clients covered the entire measurement window")
@@ -173,14 +177,22 @@ def analyze(folder):
     # Earliest marker defines the transition, before the runner mutates the Deployment.
     edges = [start, *(min(c) for c in columns[1:-1]), end]
     if any(a >= b for a, b in pairwise(edges)):
-        raise ValueError("The five cycles did not fit inside the ten-minute window")
-    names = list(EXPECTED)
+        raise ValueError("The phases did not fit inside the ten-minute window")
+    # Each window must be entirely inside the named phase for every client.
+    previous = start
+    for phase, a, b in windows:
+        i = names.index(phase)
+        if not (previous <= a < b <= end and max(columns[i]) <= a and b <= min(columns[i+1])):
+            raise ValueError(f"Unordered or out-of-phase measurement window for {phase}")
+        previous = b
+    measured = [Stats() for _ in windows]
+    current = 0
     failures, clients, examples = [], {}, []
     phase_stats = {name: Stats() for name in names}
-    cycles = {str(i): Stats() for i in range(1, CYCLES + 1)}
+    cycles = {name.split("-")[0]: Stats() for name in names if name != "startup"}
     overall = Stats()
     seconds = [Counter() for _ in range(SECONDS)]
-    streams = [client_rows(paths[c], c, times, start, end, clients, failures)
+    streams = [read_rows(paths[c], c, times, start, end, clients, failures)
                for c, times in timelines.items()]
     last, gap, outside, outside_errors = start, 0, 0, 0
     for t, client, row in heapq.merge(*streams):
@@ -196,6 +208,10 @@ def analyze(folder):
         gap = max(gap, t - last)
         last = t
         overall.add(row, ok)
+        while current < len(windows) and t >= windows[current][2]:
+            current += 1
+        if current < len(windows) and t >= windows[current][1]:
+            measured[current].add(row, ok)
         phase_stats[name].add(row, ok)
         cycles["1" if name == "startup" else name.split("-")[0]].add(row, ok)
         bucket = seconds[(t - start) // SECOND]
@@ -214,32 +230,11 @@ def analyze(folder):
     check_rate(overall.count, end-start, RPS, "Window", failures)
     durations = Counter()
     details = {}
-    automation = folder / "rollback.json"
-    actions = None
-    if automation.exists():
-        audit = json.loads(automation.read_text())
-        if audit["status"] != "passed" or len(audit["cycles"]) != CYCLES:
-            raise ValueError("Incomplete automatic rollback evidence")
-        actions = audit["cycles"]
-        epoch_ms = int((folder / "start-ms.txt").read_text())
     for name, (a, b) in zip(names, pairwise(edges)):
         stats = phase_stats[name]
         durations["1" if name == "startup" else name.split("-")[0]] += b-a
         details[name] = dict(offset_us=a-start, **stats.report(b-a))
         check_rate(stats.count, b-a, RPS, name, failures)
-        if actions is not None and name.endswith(("-rejected", "-rollback")):
-            cycle = int(name.split("-")[0])
-            event = actions[cycle-1]
-            first, last = (("armed_ms", "received_ms") if name.endswith("-rejected")
-                           else ("patch_ms", "restored_ms"))
-            if not (event["cycle"] == cycle and
-                    (a-start)//1000 <= event[first]-epoch_ms <= event[last]-epoch_ms <= (b-start)//1000+1):
-                failures.append(f"{name} does not match automatic rollback timing")
-        elif name.endswith("-rejected") and b-a < 45 * SECOND:
-            # Historical runs used the Kubernetes progress deadline.
-            failures.append(f"{name} shorter than the progress deadline")
-        if name.endswith("-drain") and not stats.versions["v2"]:
-            failures.append(f"{name} missing v2 traffic")
     if sum(c["measured"] for c in clients.values()) != overall.count:
         raise ValueError("Client and aggregate counts disagree")
     with (folder / "seconds.csv").open("w", newline="", encoding="utf-8") as output:
@@ -248,15 +243,45 @@ def analyze(folder):
         for i, sec in enumerate(seconds):
             writer.writerow([i, sec["requests"], sec["v1"], sec["v2"], sec["v3"], sec["errors"]])
     rates = [s["requests"] for s in seconds]
-    return dict(status="failed" if failures else "passed", failures=failures, examples=examples,
-                start_us=start, target_rps=RPS, max_gap_us=gap, outside_window=outside,
-                outside_errors=outside_errors, min_second=min(rates), max_second=max(rates),
-                overall=overall.report(end-start), slo=slo, phases=details, clients=clients,
-                cycles={i: stats.report(durations[i]) for i, stats in cycles.items()})
+    report = dict(failures=failures, examples=examples, start_us=start, target_rps=RPS,
+                  max_gap_us=gap, outside_window=outside, outside_errors=outside_errors,
+                  min_second=min(rates), max_second=max(rates), overall=overall.report(end-start),
+                  slo=slo, phases=details, clients=clients,
+                  cycles={i: stats.report(durations[i]) for i, stats in cycles.items()})
+    return report, [s.report(b-a) for s, (_, a, b) in zip(measured, windows)]
 
 
-def main(folder):
-    report = analyze(folder)
+def analyze(folder):
+    report, _ = replay(folder)
+    failures = report["failures"]
+    automation = folder / "rollback.json"
+    actions = None
+    if automation.exists():
+        audit = json.loads(automation.read_text())
+        if audit["status"] != "passed" or len(audit["cycles"]) != CYCLES:
+            raise ValueError("Incomplete automatic rollback evidence")
+        actions = audit["cycles"]
+        epoch_ms = int((folder / "start-ms.txt").read_text())
+    for name, stats in report["phases"].items():
+        if actions is not None and name.endswith(("-rejected", "-rollback")):
+            cycle = int(name.split("-")[0])
+            event = actions[cycle-1]
+            first, last = (("armed_ms", "received_ms") if name.endswith("-rejected")
+                           else ("patch_ms", "restored_ms"))
+            a, b = stats["offset_us"], stats["offset_us"] + stats["duration_us"]
+            if not (event["cycle"] == cycle and
+                    a//1000 <= event[first]-epoch_ms <= event[last]-epoch_ms <= b//1000+1):
+                failures.append(f"{name} does not match automatic rollback timing")
+        elif name.endswith("-rejected") and stats["duration_us"] < 45 * SECOND:
+            # Historical runs used the Kubernetes progress deadline.
+            failures.append(f"{name} shorter than the progress deadline")
+        if name.endswith("-drain") and not stats["versions"].get("v2"):
+            failures.append(f"{name} missing v2 traffic")
+    report["status"] = "failed" if failures else "passed"
+    return report
+
+
+def write_report(folder, report, extra_lines=()):
     (folder / "soak.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     lines = [f"### 600 seconds at {RPS} requests/s ({report['status']})", "",
              "| Cycle | Requests | Rate | Errors | p50 ms | p95 ms | p99 ms |",
@@ -272,6 +297,7 @@ def main(folder):
         burn = f"{row['burn_rate']:.6f}x" if row["requests"] else "n/a"
         lines.append(f"| {label} | {row['target']:.1%} | {sli} | {row['bad']} | "
                      f"{row['allowed_bad']} | {row['remaining_bad']} | {burn} |")
+    lines.extend(extra_lines)
     lines.append("")
     lines.extend("- " + error for error in report["failures"])
     print("\n".join(lines))
@@ -280,6 +306,10 @@ def main(folder):
             print("\n".join(lines), file=output)
     if report["failures"]:
         raise SystemExit("Soak verification failed")
+
+
+def main(folder):
+    write_report(folder, analyze(folder))
 
 
 if __name__ == "__main__":

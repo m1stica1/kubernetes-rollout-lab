@@ -2,8 +2,15 @@ name: Kubernetes soak test
 
 on:
   workflow_dispatch:
+    inputs:
+      scenario:
+        description: Release strategy
+        type: choice
+        options: [deployment, canary]
+        default: deployment
+        required: true
   push:
-    branches: ['soak/**']
+    branches: ['soak/**', 'canary/**']
     paths:
       - '.github/workflows/soak.yml'
       - 'scripts/**'
@@ -47,20 +54,31 @@ jobs:
           CHECKSUMS
           chmod +x kind kubectl
           echo "$PWD" >> "$GITHUB_PATH"
-      - name: Exercise five rollouts at 5000 requests per second for 10 minutes
+      - name: Exercise release strategy at 5000 requests per second for 10 minutes
         shell: bash
         env:
           LOAD_DIR: ${{ runner.temp }}/soak
+          SCENARIO: ${{ inputs.scenario || (startsWith(github.ref, 'refs/heads/canary/') && 'canary' || 'deployment') }}
           CAPTURE_GRAFANA: "1"
         run: |
           set -euo pipefail
           mkdir -p "$LOAD_DIR"
-          KEEP_CLUSTER=0 bash scripts/rollout.sh --soak 2>&1 | tee "$LOAD_DIR/rollout.log"
-          test "$(grep -c '^Verified cycle .* through rollback$' "$LOAD_DIR/rollout.log")" -eq 5
-          test "$(grep -c '^PASS: 12/12 Service requests' "$LOAD_DIR/rollout.log")" -eq 20
-          test "$(grep -c '^PASS: direct v3 Pod /healthz returned HTTP 503' "$LOAD_DIR/rollout.log")" -eq 5
+          case "$SCENARIO" in
+            deployment) mode=--soak ;;
+            canary) mode=--canary ;;
+            *) exit 2 ;;
+          esac
+          KEEP_CLUSTER=0 bash scripts/rollout.sh "$mode" 2>&1 | tee "$LOAD_DIR/rollout.log"
+          if [[ $mode == --canary ]]; then
+            grep -q '^PASS: Argo verified' "$LOAD_DIR/rollout.log"
+            test -s "$LOAD_DIR/traffic.json"
+          else
+            test "$(grep -c '^Verified cycle .* through rollback$' "$LOAD_DIR/rollout.log")" -eq 5
+            test "$(grep -c '^PASS: 12/12 Service requests' "$LOAD_DIR/rollout.log")" -eq 20
+            test "$(grep -c '^PASS: direct v3 Pod /healthz returned HTTP 503' "$LOAD_DIR/rollout.log")" -eq 5
+            grep -q '^PASS: automatic rollback verified' "$LOAD_DIR/rollout.log"
+          fi
           grep -q '^PASS: Alertmanager verified' "$LOAD_DIR/rollout.log"
-          grep -q '^PASS: automatic rollback verified' "$LOAD_DIR/rollout.log"
           grep -q '^PASS: SLO' "$LOAD_DIR/rollout.log"
       - name: Save soak results
         if: ${{ !cancelled() }}
@@ -69,6 +87,9 @@ jobs:
           name: soak-results
           path: |
             ${{ runner.temp }}/soak/soak.json
+            ${{ runner.temp }}/soak/argo-*.json
+            ${{ runner.temp }}/soak/stages.json
+            ${{ runner.temp }}/soak/traffic.json
             ${{ runner.temp }}/soak/rollbacks.jsonl
             ${{ runner.temp }}/soak/probes.jsonl
             ${{ runner.temp }}/soak/rollback.json
