@@ -1,0 +1,237 @@
+"""Replay a fixed ten-minute window without materializing three million requests."""
+from bisect import bisect_right
+from collections import Counter
+import csv
+import heapq
+from itertools import pairwise
+import json
+import os
+from pathlib import Path
+import sys
+
+if __package__:
+    from .analyze_load import ALLOWED, MAX_GAP_US
+    from .continuous_load import CLIENTS, CLIENT_RPS, RPS, MAX_IN_FLIGHT
+else:
+    from analyze_load import ALLOWED, MAX_GAP_US
+    from continuous_load import CLIENTS, CLIENT_RPS, RPS, MAX_IN_FLIGHT
+
+SECOND = 1_000_000
+SECONDS = 600
+CYCLES = 5
+
+
+def phases(cycles=CYCLES):
+    allowed = {"startup": ("v1",)}
+    for cycle in range(1, cycles + 1):
+        if cycle > 1:
+            allowed[f"{cycle}-reset"] = ("v1", "v2")
+            allowed[f"{cycle}-v1"] = ("v1",)
+        for key in ("promote", "drain", "v2", "rejected", "rollback", "restored"):
+            allowed[f"{cycle}-{key}"] = ALLOWED[key]
+    return allowed
+
+
+EXPECTED = phases()
+
+
+def valid(row, phase):
+    return (row["http"] == 200 and row["outcome"] == "ok" and
+            row["version"] in EXPECTED[phase] and 0 <= row["elapsed_us"] < SECOND)
+
+
+def ordered_requests(lines):
+    """Emit contiguous sequence numbers, allowing responses after the stop marker."""
+    pending = {}
+    seq, previous, ended = 0, -1, False
+    for row in lines:
+        if ended:
+            raise ValueError("Data after end marker")
+        if row["event"] == "end":
+            if pending or row["count"] != seq:
+                raise ValueError("Incomplete request stream")
+            ended = True
+        elif row["event"] == "request":
+            key = row["seq"]
+            if type(key) is not int or key < seq or key in pending or key > seq + MAX_IN_FLIGHT:
+                raise ValueError("Duplicate or missing request")
+            pending[key] = row
+            while seq in pending:
+                item = pending.pop(seq)
+                if type(item["us"]) is not int or item["us"] <= previous:
+                    raise ValueError("Invalid request timing")
+                previous = item["us"]
+                seq += 1
+                yield item
+        elif row["event"] != "phase":
+            raise ValueError("Unexpected event")
+    if not ended:
+        raise ValueError("Missing end marker")
+
+
+def markers(path, client):
+    # The first pass collects only boundaries. The full parser checks every line later.
+    with path.open("rb") as stream:
+        rows = [json.loads(line) for line in stream if b'"request"' not in line]
+    first = rows[0]
+    if (first["client"] != client or first["target_rps"] != CLIENT_RPS or
+            first["us"] != 0 or rows[-1]["event"] != "end"):
+        raise ValueError(f"{client}: invalid identity, rate or framing")
+    times = [first["origin_us"] + r["us"] for r in rows[:-1]]
+    if ([r["phase"] for r in rows[:-1]] != [*EXPECTED, "stop"] or
+            any(a >= b for a, b in pairwise(times))):
+        raise ValueError(f"{client}: missing or unordered markers")
+    return times
+
+
+def check_rate(count, duration, target, label, failures):
+    if not count or (count + 1) * SECOND < duration * target * 0.95:
+        failures.append(f"{label} below 95% of {target} requests/s")
+
+
+def client_rows(path, client, times, start, end, clients, failures):
+    counts = Counter()
+    previous = times[0]
+    gap = total = measured = 0
+    names = list(EXPECTED)
+    with path.open(encoding="utf-8") as source:
+        for row in ordered_requests(map(json.loads, source)):
+            t = times[0] + row["us"]
+            index = bisect_right(times, t) - 1
+            if not 0 <= index < len(names) or row["phase"] != names[index]:
+                raise ValueError(f"{client}: start time outside client phase")
+            gap = max(gap, t - previous)
+            previous = t
+            total += 1
+            counts[row["phase"]] += 1
+            measured += start <= t < end
+            yield t, client, row
+    gap = max(gap, times[-1] - previous)
+    if gap > MAX_GAP_US:
+        failures.append(f"{client}: request start gap exceeded 250 ms")
+    rates = {}
+    for name, (a, b) in zip(names, pairwise(times)):
+        check_rate(counts[name], b-a, CLIENT_RPS, f"{client} {name}", failures)
+        rates[name] = round(counts[name] * SECOND / (b-a), 3)
+    check_rate(measured, end-start, CLIENT_RPS, client, failures)
+    clients[client] = dict(total=total, measured=measured, max_gap_us=gap, rates=rates)
+
+
+class Stats:
+    def __init__(self):
+        self.versions = Counter()
+        self.latencies = Counter()
+        self.count = self.errors = 0
+
+    def add(self, row, ok):
+        self.count += 1
+        self.errors += not ok
+        self.versions[row["version"]] += 1
+        self.latencies[row["elapsed_us"]] += 1
+
+    def report(self, duration):
+        result = dict(requests=self.count, errors=self.errors, versions=dict(self.versions),
+                      duration_us=duration, rps=round(self.count * SECOND / duration, 3))
+        seen = 0
+        for latency, count in sorted(self.latencies.items()):
+            seen += count
+            for percentile in (50, 95, 99):
+                if 100 * seen >= self.count * percentile:
+                    result.setdefault(f"p{percentile}_us", latency)
+        return result
+
+
+def analyze(folder):
+    start = int((folder / "window-us.txt").read_text())
+    end = start + SECONDS * SECOND
+    paths = {c: folder / f"{c}.jsonl" for c in CLIENTS}
+    timelines = {c: markers(path, c) for c, path in paths.items()}
+    columns = list(zip(*timelines.values()))
+    if max(columns[0]) > start or min(columns[-1]) < end:
+        raise ValueError("Not all clients covered the entire measurement window")
+    if any(max(a) >= min(b) for a, b in pairwise(columns)):
+        raise ValueError("Client phases did not overlap")
+    # Earliest marker defines the transition, before the runner mutates the Deployment.
+    edges = [start, *(min(c) for c in columns[1:-1]), end]
+    if any(a >= b for a, b in pairwise(edges)):
+        raise ValueError("The five cycles did not fit inside the ten-minute window")
+    names = list(EXPECTED)
+    failures, clients, examples = [], {}, []
+    phase_stats = {name: Stats() for name in names}
+    cycles = {str(i): Stats() for i in range(1, CYCLES + 1)}
+    overall = Stats()
+    seconds = [Counter() for _ in range(SECONDS)]
+    streams = [client_rows(paths[c], c, times, start, end, clients, failures)
+               for c, times in timelines.items()]
+    last, gap, outside, outside_errors = start, 0, 0, 0
+    for t, client, row in heapq.merge(*streams):
+        index = min(len(names)-1, max(0, bisect_right(edges, t) - 1))
+        name = names[index]
+        ok = valid(row, name)
+        if not ok and len(examples) < 10:
+            examples.append(dict(client=client, expected_phase=name, **row))
+        if not start <= t < end:
+            outside += 1
+            outside_errors += not ok
+            continue
+        gap = max(gap, t - last)
+        last = t
+        overall.add(row, ok)
+        phase_stats[name].add(row, ok)
+        cycles["1" if name == "startup" else name.split("-")[0]].add(row, ok)
+        bucket = seconds[(t - start) // SECOND]
+        bucket["requests"] += 1
+        bucket[row["version"]] += 1
+        bucket["errors"] += not ok
+    gap = max(gap, end-last)
+    if overall.errors or outside_errors:
+        failures.append("Unexpected Service responses or failed connections")
+    if gap > MAX_GAP_US:
+        failures.append("Aggregate request gap exceeded 250 ms")
+    check_rate(overall.count, end-start, RPS, "Window", failures)
+    durations = Counter()
+    details = {}
+    for name, (a, b) in zip(names, pairwise(edges)):
+        stats = phase_stats[name]
+        durations["1" if name == "startup" else name.split("-")[0]] += b-a
+        details[name] = dict(offset_us=a-start, **stats.report(b-a))
+        check_rate(stats.count, b-a, RPS, name, failures)
+        if name.endswith("-rejected") and b-a < 45 * SECOND:
+            failures.append(f"{name} shorter than the progress deadline")
+        if name.endswith("-drain") and not stats.versions["v2"]:
+            failures.append(f"{name} missing v2 traffic")
+    if sum(c["measured"] for c in clients.values()) != overall.count:
+        raise ValueError("Client and aggregate counts disagree")
+    with (folder / "seconds.csv").open("w", newline="", encoding="utf-8") as output:
+        writer = csv.writer(output)
+        writer.writerow(["second", "requests", "v1", "v2", "v3", "errors"])
+        for i, sec in enumerate(seconds):
+            writer.writerow([i, sec["requests"], sec["v1"], sec["v2"], sec["v3"], sec["errors"]])
+    rates = [s["requests"] for s in seconds]
+    return dict(status="failed" if failures else "passed", failures=failures, examples=examples,
+                start_us=start, target_rps=RPS, max_gap_us=gap, outside_window=outside,
+                outside_errors=outside_errors, min_second=min(rates), max_second=max(rates),
+                overall=overall.report(end-start), phases=details, clients=clients,
+                cycles={i: stats.report(durations[i]) for i, stats in cycles.items()})
+
+
+def main(folder):
+    report = analyze(folder)
+    (folder / "soak.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    lines = [f"### 600 seconds at {RPS} requests/s ({report['status']})", "",
+             "| Cycle | Requests | Rate | Errors | p50 ms | p95 ms | p99 ms |",
+             "|---|---:|---:|---:|---:|---:|---:|"]
+    for name, row in [*report["cycles"].items(), ("Total", report["overall"])]:
+        lat = " | ".join(f"{row.get(k, 0)/1000:.3f}" for k in ("p50_us", "p95_us", "p99_us"))
+        lines.append(f"| {name} | {row['requests']} | {row['rps']} | {row['errors']} | {lat} |")
+    lines.extend("- " + error for error in report["failures"])
+    print("\n".join(lines))
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+            print("\n".join(lines), file=output)
+    if report["failures"]:
+        raise SystemExit("Soak verification failed")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))

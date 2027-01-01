@@ -158,7 +158,7 @@ def await_start(control, ready):
         raise RuntimeError("Missing startup signal")
 
 
-def run():
+def run(max_seconds=MAX_SECONDS):
     address = (socket.gethostbyname(SERVICE), 8080)
     await_start(sys.stdin, sys.stderr)
     emit = RequestLog(sys.stdout).emit
@@ -183,7 +183,7 @@ def run():
     try:
         while phase != "stop" or pending:
             now = time.monotonic_ns()
-            if now - start >= MAX_SECONDS * 1_000_000_000 and phase != "stop":
+            if now - start >= max_seconds * 1_000_000_000 and phase != "stop":
                 raise TimeoutError("Rollout did not signal stop within the load window")
             while pending and now - next(iter(pending.values())).sent >= TIMEOUT_NS:
                 oldest = next(iter(pending))
@@ -234,4 +234,5 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    # Allow for setup, acknowledged phase changes and shutdown around a 600 s window.
+    run(750 if sys.argv[1:] == ["--soak"] else MAX_SECONDS)
