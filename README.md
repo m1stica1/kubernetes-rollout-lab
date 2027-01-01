@@ -4,7 +4,7 @@
 
 What happens when a new Pod starts but fails its readiness probe? This AI-assisted learning lab rolls out three releases in a local kind cluster. An in-cluster client compares the failing Pod’s health response with the version clients receive through the Service.
 
-[Architecture](#architecture) · [Continuous load](#continuous-load) · [Ten-minute soak](#ten-minute-soak-test) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
+[Architecture](#architecture) · [Continuous load](#continuous-load) · [Monitoring](#prometheus-and-grafana) · [Ten-minute soak](#ten-minute-soak-test) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
 
 ## Architecture
 
@@ -68,15 +68,26 @@ In [run #27](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/529
 
 CI requires at least 4,750 requests/s combined and 475 requests/s per client (95% of target) over the whole run and from the first valid v1 onward. The same thresholds apply per phase, allowing one request at a phase boundary. The report calculates throughput from counts and elapsed time and p95 from individual latencies across all ten clients.
 
+## Prometheus and Grafana
+
+The [monitored soak #2](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53117434546) ran on a single kind node with **Prometheus 3.17.0** and **Grafana 13.4.1**. Over 600 seconds the clients started **3,000,000 requests at 5000.00 requests/s**. All returned HTTP 200 with the expected version. The raw client p95 was 0.307 ms and p99 was 0.743 ms.
+
+- **[Rollout service](monitoring/dashboards/service.json)** tracks throughput, availability, errors, latency and the version that served each request. Only healthy v2 reached clients during the five v3 rejections and explicit rollbacks.
+- **[Rollout resources](monitoring/dashboards/resources.json)** tracks CPU and memory for the node and five Pod groups, connection tracking, scrape health and snapshot age.
+
+CI queried Grafana during every failed rollout and checked **38 queries across 17 panels** over the recorded interval. Prometheus completed 300 scrapes. Version counts, error counts and histogram observations matched the independent client replay. The full run and its measurements are separate from the regular rollout check.
+
+[Setup and dashboard guide](docs/monitoring.md) · [Recorded measurements](evidence/monitoring-53117434546.json) · [Run the soak](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml)
+
 ## Ten-minute soak test
 
-The [soak workflow](.github/workflows/soak.yml) keeps the same ten clients and the same ClusterIP for **600 seconds at a target of 5,000 requests/s**. It starts the measurement after both v1 endpoints are ready and all ten clients have made their first request. The regular rollout check still covers cold start.
+The [soak workflow](.github/workflows/soak.yml) starts the monitoring stack and keeps the same ten clients and the same ClusterIP for **600 seconds at a target of 5,000 requests/s**. It starts the measurement after both v1 endpoints are ready and all ten clients have made their first request. The regular rollout check still covers cold start.
 
 Each of five cycles has a 120-second budget. The runner promotes v1 to v2, waits for the old endpoints to drain, deploys unhealthy v3 and checks the progress deadline, Pod health and Service routing. It then rolls back explicitly, verifies that v3 is gone and keeps traffic flowing to v2 for the rest of the interval. Cycles 2–5 also include the rolling return to v1. A direct HTTP 503 from the v3 Pod is required. Any HTTP 503 through the Service fails the test.
 
 The [streaming analyzer](scripts/analyze_soak.py) orders each client's requests by start sequence, then merges all ten sources using their shared Linux monotonic clock. It verifies all 39 phases, including four returns to v1. The ten-minute report covers starts in the half-open interval `[start, start + 600 s)`. Requests outside that interval still undergo response checks. The clients allow 750 seconds for coordination and shutdown. A missing sequence, unexpected version, timeout, request gap over 250 ms or rate below 95% of the target fails the check. The rate threshold applies to each phase and the complete window, both per client and in aggregate. The CSV shows the observed rate for each individual second.
 
-### Verified ten-minute run
+### Baseline before monitoring
 
 [Soak #1](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53114568526) passed at [`a7c7f19`](https://github.com/m1stica1/kubernetes-rollout-lab/commit/a7c7f1900cbaa7a8dc352ae53f4921d1712ca956) on a single-node kind cluster. The ten clients sent **3,000,000 requests over 600 seconds** at **5000.00 requests/s**. Every measured request returned HTTP 200 with the expected version. The 600 one-second buckets ranged from 4,940 to 5,060 starts. The longest gap between consecutive starts was 3.039 ms.
 
@@ -93,11 +104,11 @@ All 1,241,250 requests during the five failed v3 rollouts and all 152,458 reques
 
 The node sampler recorded 61 observations. Mean CPU usage was 1.245 cores and the highest observed memory use was 1860.6 MiB across the node, including its clients and control plane.
 
-[Recorded measurements](evidence/soak-53114568526.json) include phase timings, per-second counts and checksums of the four original artifacts. The regular single-rollout CI result appears separately below.
+[Recorded measurements](evidence/soak-53114568526.json) include phase timings, per-second counts and checksums of the four original artifacts. This baseline predates the monitoring stack. The regular single-rollout CI result appears separately below.
 
 ### Run and replay
 
-Select **Run workflow** in [Actions → Kubernetes soak test](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml). Changes to the runner, workload or workflow on `soak/**` branches also trigger this test. For a local run, use `bash scripts/rollout.sh --soak` on a Linux host sharing a monotonic clock with the kind node.
+Select **Run workflow** in [Actions → Kubernetes soak test](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml). Changes to the runner, workload, monitoring stack or workflow on `soak/**` branches also trigger this test. For a local run, use `bash scripts/rollout.sh --soak` on a Linux host sharing a monotonic clock with the kind node.
 
 GitHub retains four artifacts for 14 days. `soak-results` contains the summary, one-second counts, measurement start and rollout log. When the node exposes a private cgroup v2 namespace, `resources.csv` includes ten-second CPU averages, memory including cache and connection tracking counts for the whole node, including the control plane and clients. The three `soak-clients-*` archives hold all ten raw request logs. Unpack all four into the same empty directory and replay at the tested commit.
 
