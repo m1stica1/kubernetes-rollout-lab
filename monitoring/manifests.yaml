@@ -67,7 +67,7 @@ data:
       scrape_interval: 2s
       scrape_timeout: 1s
       evaluation_interval: 2s
-    rule_files: ["/etc/prometheus/alerts.yml"]
+    rule_files: ["/etc/prometheus/alerts.yml", "/etc/prometheus/slo.yml"]
     alerting:
       alertmanagers:
         - static_configs:
@@ -79,6 +79,130 @@ data:
       - job_name: rollout-drill
         static_configs:
           - targets: ["alert-drill:9101"]
+  slo.yml: |
+    groups:
+      - name: service-level-objectives
+        rules:
+          # Only ratios with observed requests are defined. No traffic is not 100% success.
+          - record: rollout:slo_requests
+            expr: sum by (job) (rollout_requests_total{job=~"rollout|rollout-drill"}) > 0
+          - record: rollout:slo_ratio
+            labels: {slo: availability}
+            expr: 1 - sum by (job) (rollout_requests_total{job=~"rollout|rollout-drill",result="error"}) / rollout:slo_requests
+          - record: rollout:budget_remaining_ratio
+            labels: {slo: availability}
+            expr: 1 - 1000 * (1 - rollout:slo_ratio{slo="availability"})
+          - record: rollout:burn_rate
+            labels: {slo: availability, window: "10s"}
+            expr: |
+              round(1000 * clamp_min(
+                sum by (job) (rate(rollout_requests_total{job=~"rollout|rollout-drill",result="error"}[10s]))
+                / (sum by (job) (rate(rollout_requests_total{job=~"rollout|rollout-drill"}[10s])) > 0),
+                0), 0.000001)
+          - record: rollout:burn_rate
+            labels: {slo: availability, window: "60s"}
+            expr: |
+              round(1000 * clamp_min(
+                sum by (job) (rate(rollout_requests_total{job=~"rollout|rollout-drill",result="error"}[60s]))
+                / (sum by (job) (rate(rollout_requests_total{job=~"rollout|rollout-drill"}[60s])) > 0),
+                0), 0.000001)
+          - record: rollout:burn_rate
+            labels: {slo: availability, window: "30s"}
+            expr: |
+              round(1000 * clamp_min(
+                sum by (job) (rate(rollout_requests_total{job=~"rollout|rollout-drill",result="error"}[30s]))
+                / (sum by (job) (rate(rollout_requests_total{job=~"rollout|rollout-drill"}[30s])) > 0),
+                0), 0.000001)
+          - record: rollout:burn_rate
+            labels: {slo: availability, window: "180s"}
+            expr: |
+              round(1000 * clamp_min(
+                sum by (job) (rate(rollout_requests_total{job=~"rollout|rollout-drill",result="error"}[180s]))
+                / (sum by (job) (rate(rollout_requests_total{job=~"rollout|rollout-drill"}[180s])) > 0),
+                0), 0.000001)
+          - record: rollout:slo_ratio
+            labels: {slo: latency}
+            expr: sum by (job) (rollout_request_duration_seconds_bucket{job=~"rollout|rollout-drill",le="0.01"}) / rollout:slo_requests
+          - record: rollout:budget_remaining_ratio
+            labels: {slo: latency}
+            expr: 1 - 100 * (1 - rollout:slo_ratio{slo="latency"})
+          - record: rollout:burn_rate
+            labels: {slo: latency, window: "10s"}
+            expr: |
+              round(100 * clamp_min(
+                1 - sum by (job) (rate(rollout_request_duration_seconds_bucket{job=~"rollout|rollout-drill",le="0.01"}[10s]))
+                / (sum by (job) (rate(rollout_requests_total{job=~"rollout|rollout-drill"}[10s])) > 0),
+                0), 0.000001)
+          - record: rollout:burn_rate
+            labels: {slo: latency, window: "60s"}
+            expr: |
+              round(100 * clamp_min(
+                1 - sum by (job) (rate(rollout_request_duration_seconds_bucket{job=~"rollout|rollout-drill",le="0.01"}[60s]))
+                / (sum by (job) (rate(rollout_requests_total{job=~"rollout|rollout-drill"}[60s])) > 0),
+                0), 0.000001)
+          - record: rollout:burn_rate
+            labels: {slo: latency, window: "30s"}
+            expr: |
+              round(100 * clamp_min(
+                1 - sum by (job) (rate(rollout_request_duration_seconds_bucket{job=~"rollout|rollout-drill",le="0.01"}[30s]))
+                / (sum by (job) (rate(rollout_requests_total{job=~"rollout|rollout-drill"}[30s])) > 0),
+                0), 0.000001)
+          - record: rollout:burn_rate
+            labels: {slo: latency, window: "180s"}
+            expr: |
+              round(100 * clamp_min(
+                1 - sum by (job) (rate(rollout_request_duration_seconds_bucket{job=~"rollout|rollout-drill",le="0.01"}[180s]))
+                / (sum by (job) (rate(rollout_requests_total{job=~"rollout|rollout-drill"}[180s])) > 0),
+                0), 0.000001)
+          # Warm up on the common soak clock. Both windows must agree for the same job.
+          - alert: AvailabilityFastBurn
+            expr: |
+              (
+                max by (job, slo) (rollout:burn_rate{slo="availability",window="10s"}) > 14.4
+                and on (job, slo)
+                max by (job, slo) (rollout:burn_rate{slo="availability",window="60s"}) > 14.4
+              )
+              and on () (time() - max(rollout_slo_start_seconds{job="rollout"}) >= 60)
+            for: 4s
+            labels: {severity: critical}
+            annotations:
+              summary: "Availability fast burn for {{ $labels.job }}"
+          - alert: AvailabilitySlowBurn
+            expr: |
+              (
+                max by (job, slo) (rollout:burn_rate{slo="availability",window="30s"}) > 6
+                and on (job, slo)
+                max by (job, slo) (rollout:burn_rate{slo="availability",window="180s"}) > 6
+              )
+              and on () (time() - max(rollout_slo_start_seconds{job="rollout"}) >= 180)
+            for: 4s
+            labels: {severity: warning}
+            annotations:
+              summary: "Availability slow burn for {{ $labels.job }}"
+          - alert: LatencyFastBurn
+            expr: |
+              (
+                max by (job, slo) (rollout:burn_rate{slo="latency",window="10s"}) > 14.4
+                and on (job, slo)
+                max by (job, slo) (rollout:burn_rate{slo="latency",window="60s"}) > 14.4
+              )
+              and on () (time() - max(rollout_slo_start_seconds{job="rollout"}) >= 60)
+            for: 4s
+            labels: {severity: critical}
+            annotations:
+              summary: "Latency fast burn for {{ $labels.job }}"
+          - alert: LatencySlowBurn
+            expr: |
+              (
+                max by (job, slo) (rollout:burn_rate{slo="latency",window="30s"}) > 6
+                and on (job, slo)
+                max by (job, slo) (rollout:burn_rate{slo="latency",window="180s"}) > 6
+              )
+              and on () (time() - max(rollout_slo_start_seconds{job="rollout"}) >= 180)
+            for: 4s
+            labels: {severity: warning}
+            annotations:
+              summary: "Latency slow burn for {{ $labels.job }}"
   alerts.yml: |
     groups:
       - name: rollout
@@ -161,11 +285,18 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/prometheus, readOnly: true}
             - {name: data, mountPath: /prometheus}
+            - {name: rule-test-tmp, mountPath: /tmp}
       volumes:
         - name: config
-          configMap: {name: prometheus-config}
+          projected:
+            sources:
+              - configMap: {name: prometheus-config}
+              - configMap: {name: rule-tests}
         - name: data
           emptyDir: {sizeLimit: 1Gi}
+        # promtool creates and removes a scratch TSDB per test case.
+        - name: rule-test-tmp
+          emptyDir: {sizeLimit: 256Mi}
 ---
 apiVersion: v1
 kind: Service

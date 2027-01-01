@@ -9,6 +9,7 @@ on:
       - 'scripts/**'
       - 'manifests/**'
       - 'monitoring/**'
+      - 'tests/*-rules.test.yml'
       - 'app.py'
       - 'Dockerfile'
       - 'releases/**'
@@ -59,6 +60,7 @@ jobs:
           test "$(grep -c '^PASS: 12/12 Service requests' "$LOAD_DIR/rollout.log")" -eq 20
           test "$(grep -c '^PASS: direct v3 Pod /healthz returned HTTP 503' "$LOAD_DIR/rollout.log")" -eq 5
           grep -q '^PASS: Alertmanager verified' "$LOAD_DIR/rollout.log"
+          grep -q '^PASS: SLO' "$LOAD_DIR/rollout.log"
       - name: Save soak results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
@@ -76,6 +78,8 @@ jobs:
             ${{ runner.temp }}/soak/notifications.jsonl
             ${{ runner.temp }}/soak/drill.jsonl
             ${{ runner.temp }}/soak/alerts.json
+            ${{ runner.temp }}/soak/slo.json
+            ${{ runner.temp }}/soak/burn.csv
             ${{ runner.temp }}/soak/panels.csv
             ${{ runner.temp }}/soak/*.png
             ${{ runner.temp }}/soak/rollout.log

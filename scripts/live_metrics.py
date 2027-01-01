@@ -110,6 +110,7 @@ def stream(folder, capacity, stop):
     clients = {}
     window = folder / "window-us.txt"
     start = None
+    wall_start = None
     try:
         while True:
             if start is None and window.exists():
@@ -125,6 +126,13 @@ def stream(folder, capacity, stop):
             payload = metrics.render(latest(folder / "resources.csv"), latest(folder / "pods.csv"), capacity)
             active = start is not None and time.monotonic_ns() // 1000 < start + SECONDS * SECOND
             payload += f"rollout_window_active {int(active)}\n"
+            # The runner writes both clocks once. Never expose a moving start timestamp.
+            if wall_start is None and (folder / "start-ms.txt").is_file():
+                stamp = (folder / "start-ms.txt").read_text().strip()
+                if stamp:
+                    wall_start = int(stamp) / 1000
+            if wall_start is not None:
+                payload += f"rollout_slo_start_seconds {wall_start:.3f}\n"
             print(json.dumps(payload), flush=True)
             if stop.exists() or len(metrics.finished) == len(CLIENTS):
                 return

@@ -4,7 +4,7 @@
 
 What happens when a new Pod starts but fails its readiness probe? This AI-assisted learning lab rolls out three releases in a local kind cluster. An in-cluster client compares the failing Pod’s health response with the version clients receive through the Service.
 
-[Architecture](#architecture) · [Continuous load](#continuous-load) · [Monitoring](#prometheus-and-grafana) · [Alerts](#alertmanager) · [Ten-minute soak](#ten-minute-soak-test) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
+[Architecture](#architecture) · [Continuous load](#continuous-load) · [Monitoring](#prometheus-and-grafana) · [Alerts](#alertmanager) · [SLOs](#slos-and-error-budgets) · [Ten-minute soak](#ten-minute-soak-test) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
 
 ## Architecture
 
@@ -92,6 +92,19 @@ The same rules monitored an isolated HTTP fixture. A complete outage, partial er
 | `HighLatency` | p95 above 50 ms | 10 s | 12.773 s | 11.782 s |
 
 [Alert rules and drill guide](docs/alertmanager.md) · [Notification evidence](evidence/alertmanager-53121396860.json) · [Run the soak](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml)
+
+## SLOs and error budgets
+
+[Soak #5](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53124421043) measured **2,999,999 requests in 600 seconds** at 4999.998 requests/s. Both request-based objectives passed on the single-node kind cluster. The latency indicator counts all attempts, including errors.
+
+| Objective | Target | Observed SLI | Misses | Allowed | Remaining | Budget left | Burn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Correct responses | 99.9% | 100.000000% | 0 | 2,999 | 2,999 | 100.0000% | 0.000000× |
+| Within 10 ms | 99.0% | 99.999567% | 13 | 29,999 | 29,986 | 99.9567% | 0.000433× |
+
+The [Prometheus rules](monitoring/manifests.yaml) check two windows per alert. Fast burn requires more than **14.4×** in both 10 s and 60 s. Slow burn requires more than **6×** in both 30 s and 180 s. Both conditions must persist for four seconds. The isolated HTTP drill triggered **five burn alerts and five matching recoveries**. The measured Service had no firing alerts during any of the five rollouts.
+
+[SLI calculations and incident timing](docs/slo.md) · [Measured budgets and alerts](evidence/slo-53124421043.json) · [Grafana dashboard](monitoring/dashboards/slo.json) · [Recorded dashboard](evidence/slo-53124421043.png)
 
 ## Ten-minute soak test
 

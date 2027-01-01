@@ -82,7 +82,13 @@ def verify(api, folder):
             "prometheus_firing": history}
     path = folder / "alerts.json"
     path.write_text(json.dumps(data, indent=2) + "\n")
-    results = validate(origin, phases, events, history)
+    # The per-SLO verifier handles repeated alert names and overlapping incidents.
+    require(all(v["metric"]["job"] == "rollout-drill" for v in history) and
+            all(e["labels"]["job"] == "rollout-drill" for e in events),
+            "Unexpected firing alert for the measured Service")
+    results = validate(origin, phases,
+                       [e for e in events if "slo" not in e["labels"]],
+                       [v for v in history if "slo" not in v["metric"]])
     health = api.prom('up{job="rollout-drill"}[600s]', time=end)
     require(len(health) == 1 and len(health[0]["values"]) >= 295 and
             all(float(v) == 1 for _, v in health[0]["values"]), "Incomplete drill scrapes")
@@ -100,7 +106,7 @@ def verify(api, folder):
     for item in results:
         print(f"{item['alert']}: firing after {item['firing_ms']} ms, "
               f"resolved after {item['recovery_ms']} ms")
-    print("PASS: Alertmanager verified three firing and three resolved notifications, "
+    print("PASS: Alertmanager verified three baseline incidents and recoveries, "
           "no firing alerts for the measured Service")
 
 

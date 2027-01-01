@@ -81,14 +81,26 @@ class ProvisioningTests(unittest.TestCase):
         self.assertEqual(job["job_name"], "rollout")
         self.assertEqual(job["static_configs"][0]["targets"], ["exporter:9100"])
 
+    def test_promtool_has_bounded_scratch_on_a_read_only_root(self):
+        manifest = (checks.DASHBOARDS.parent / "manifests.yaml").read_text(encoding="utf-8")
+        pod = next(r["spec"]["template"]["spec"] for r in yaml.safe_load_all(manifest)
+                   if r["kind"] == "Deployment" and r["metadata"]["name"] == "prometheus")
+        container = pod["containers"][0]
+        self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
+        mounts = {m["mountPath"]: m for m in container["volumeMounts"]}
+        self.assertTrue(mounts["/etc/prometheus"]["readOnly"])
+        self.assertFalse(mounts["/tmp"].get("readOnly", False))
+        volumes = {v["name"]: v for v in pod["volumes"]}
+        self.assertEqual(volumes[mounts["/tmp"]["name"]]["emptyDir"]["sizeLimit"], "256Mi")
+
     def test_dashboard_queries_must_match_provisioned_source(self):
         api = checks.Grafana(12345)
         docs = [json.loads(p.read_bytes()) for p in checks.DASHBOARDS.glob("*.json")]
         saved = {"/dashboards/uid/" + doc["uid"]: {"dashboard": doc} for doc in docs}
         with patch.object(api, "get", side_effect=saved.__getitem__):
             queries = api.dashboards()
-            self.assertEqual(len(queries), 38)
-            self.assertEqual(len({(q[0], q[1]) for q in queries}), 17)
+            self.assertEqual(len(queries), 58)
+            self.assertEqual(len({(q[0], q[1]) for q in queries}), 27)
             docs[0]["panels"][0]["targets"][0]["expr"] = "vector(0)"
             with self.assertRaisesRegex(ValueError, "query drift"):
                 api.dashboards()

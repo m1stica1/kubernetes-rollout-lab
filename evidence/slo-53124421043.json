@@ -1,0 +1,721 @@
+{
+  "run": "https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53124421043",
+  "commit": "971ebfce5a81ec41a337498b25bd83df547f91aa",
+  "environment": "Lab versions: kind 0.33.0, kubectl 1.37.0, Kubernetes 1.37.0",
+  "sha256": {
+    "soak-results": "c6023cdb63c528a5a6c74a9d82b978b7bac328451d15b684c6ab80323c399204",
+    "soak-clients-a": "edc8f311fe6a788b99882e4fdaaeca37c4524abc0d8d252b7356a132c2ef18a9",
+    "soak-clients-b": "6d68fa738f40f07112745ee3eb101615f34213ed7555f63d81720c761d96f427",
+    "soak-clients-c": "81962eb2a5746a09afbe3259e533d3ce902e1410d62353be1dd18818059eb204"
+  },
+  "service": {
+    "seconds": 600,
+    "target_rps": 5000,
+    "clients": 10,
+    "overall": {
+      "requests": 2999999,
+      "errors": 0,
+      "versions": {
+        "v1": 374928,
+        "v2": 2625071
+      },
+      "duration_us": 600000000,
+      "rps": 4999.998,
+      "p50_us": 140,
+      "p95_us": 307,
+      "p99_us": 751
+    },
+    "max_gap_us": 2869,
+    "outside_window": 762,
+    "outside_errors": 0,
+    "cycles": {
+      "1": {
+        "requests": 600022,
+        "errors": 0,
+        "versions": {
+          "v1": 44916,
+          "v2": 555106
+        },
+        "duration_us": 120005102,
+        "rps": 4999.971,
+        "p50_us": 140,
+        "p95_us": 302,
+        "p99_us": 707
+      },
+      "2": {
+        "requests": 600002,
+        "errors": 0,
+        "versions": {
+          "v2": 509492,
+          "v1": 90510
+        },
+        "duration_us": 120000142,
+        "rps": 5000.011,
+        "p50_us": 140,
+        "p95_us": 311,
+        "p99_us": 760
+      },
+      "3": {
+        "requests": 599998,
+        "errors": 0,
+        "versions": {
+          "v2": 520424,
+          "v1": 79574
+        },
+        "duration_us": 119999902,
+        "rps": 4999.987,
+        "p50_us": 140,
+        "p95_us": 300,
+        "p99_us": 760
+      },
+      "4": {
+        "requests": 600002,
+        "errors": 0,
+        "versions": {
+          "v2": 520028,
+          "v1": 79974
+        },
+        "duration_us": 120000069,
+        "rps": 5000.014,
+        "p50_us": 140,
+        "p95_us": 307,
+        "p99_us": 750
+      },
+      "5": {
+        "requests": 599975,
+        "errors": 0,
+        "versions": {
+          "v2": 520021,
+          "v1": 79954
+        },
+        "duration_us": 119994785,
+        "rps": 5000.009,
+        "p50_us": 141,
+        "p95_us": 314,
+        "p99_us": 781
+      }
+    },
+    "phases": {
+      "reset": {
+        "count": 261030,
+        "rps": 4999.94,
+        "total_us": 52206627,
+        "p95_us": 465,
+        "versions": {
+          "v2": 89305,
+          "v1": 171725
+        }
+      },
+      "promote": {
+        "count": 179974,
+        "rps": 4999.841,
+        "total_us": 35995948,
+        "p95_us": 439,
+        "versions": {
+          "v1": 115468,
+          "v2": 64506
+        }
+      },
+      "drain": {
+        "count": 150114,
+        "rps": 5000.034,
+        "total_us": 30022595,
+        "p95_us": 548,
+        "versions": {
+          "v2": 149980,
+          "v1": 134
+        }
+      },
+      "v2": {
+        "count": 85711,
+        "rps": 5000.425,
+        "total_us": 17140743,
+        "p95_us": 303,
+        "versions": {
+          "v2": 85711
+        }
+      },
+      "rejected": {
+        "count": 1239546,
+        "rps": 5000.003,
+        "total_us": 247909070,
+        "p95_us": 258,
+        "versions": {
+          "v2": 1239546
+        }
+      },
+      "rollback": {
+        "count": 151093,
+        "rps": 4999.933,
+        "total_us": 30219007,
+        "p95_us": 523,
+        "versions": {
+          "v2": 151093
+        }
+      },
+      "restored": {
+        "count": 844930,
+        "rps": 5000.011,
+        "total_us": 168985617,
+        "p95_us": 249,
+        "versions": {
+          "v2": 844930
+        }
+      }
+    },
+    "min_per_second": 4992,
+    "max_per_second": 5009
+  },
+  "slo": {
+    "status": "passed",
+    "start_ms": 1798798685290,
+    "duration_s": 600,
+    "objectives": {
+      "availability": {
+        "requests": 2999999,
+        "good": 2999999,
+        "bad": 0,
+        "target": 0.999,
+        "sli": 1,
+        "allowed_bad": 2999,
+        "remaining_bad": 2999,
+        "remaining_ratio": 1,
+        "burn_rate": 0,
+        "met": true
+      },
+      "latency": {
+        "requests": 2999999,
+        "good": 2999986,
+        "bad": 13,
+        "target": 0.99,
+        "sli": 0.9999956666652222,
+        "allowed_bad": 29999,
+        "remaining_bad": 29986,
+        "remaining_ratio": 0.9995666665222221,
+        "burn_rate": 0.0004333334777778259,
+        "met": true
+      }
+    },
+    "prometheus_good": {
+      "availability": 2999999,
+      "latency": 2999986
+    },
+    "windows": [
+      {
+        "job": "rollout",
+        "slo": "availability",
+        "window_s": 10,
+        "samples": 299,
+        "peak": 0
+      },
+      {
+        "job": "rollout",
+        "slo": "availability",
+        "window_s": 30,
+        "samples": 299,
+        "peak": 0
+      },
+      {
+        "job": "rollout",
+        "slo": "availability",
+        "window_s": 60,
+        "samples": 299,
+        "peak": 0
+      },
+      {
+        "job": "rollout",
+        "slo": "availability",
+        "window_s": 180,
+        "samples": 299,
+        "peak": 0
+      },
+      {
+        "job": "rollout",
+        "slo": "latency",
+        "window_s": 10,
+        "samples": 299,
+        "peak": 0.010173
+      },
+      {
+        "job": "rollout",
+        "slo": "latency",
+        "window_s": 30,
+        "samples": 299,
+        "peak": 0.010173
+      },
+      {
+        "job": "rollout",
+        "slo": "latency",
+        "window_s": 60,
+        "samples": 299,
+        "peak": 0.010173
+      },
+      {
+        "job": "rollout",
+        "slo": "latency",
+        "window_s": 180,
+        "samples": 299,
+        "peak": 0.010173
+      },
+      {
+        "job": "rollout-drill",
+        "slo": "availability",
+        "window_s": 10,
+        "samples": 300,
+        "peak": 1000
+      },
+      {
+        "job": "rollout-drill",
+        "slo": "availability",
+        "window_s": 30,
+        "samples": 300,
+        "peak": 1000
+      },
+      {
+        "job": "rollout-drill",
+        "slo": "availability",
+        "window_s": 60,
+        "samples": 300,
+        "peak": 686.010001
+      },
+      {
+        "job": "rollout-drill",
+        "slo": "availability",
+        "window_s": 180,
+        "samples": 300,
+        "peak": 342.907222
+      },
+      {
+        "job": "rollout-drill",
+        "slo": "latency",
+        "window_s": 10,
+        "samples": 300,
+        "peak": 100
+      },
+      {
+        "job": "rollout-drill",
+        "slo": "latency",
+        "window_s": 30,
+        "samples": 300,
+        "peak": 100
+      },
+      {
+        "job": "rollout-drill",
+        "slo": "latency",
+        "window_s": 60,
+        "samples": 300,
+        "peak": 69.137931
+      },
+      {
+        "job": "rollout-drill",
+        "slo": "latency",
+        "window_s": 180,
+        "samples": 300,
+        "peak": 22.640449
+      }
+    ],
+    "incidents": [
+      {
+        "phase": "outage",
+        "alert": "AvailabilityFastBurn",
+        "slo": "availability",
+        "short_s": 10,
+        "long_s": 60,
+        "threshold": 14.4,
+        "short_at_fire": 782.419495,
+        "long_at_fire": 108.689243,
+        "short_at_clear": 0,
+        "long_at_clear": 686.010001,
+        "firing_samples": 21,
+        "firing_ms": 8391,
+        "recovery_ms": 10398,
+        "fingerprint": "f844da1d06436863"
+      },
+      {
+        "phase": "errors",
+        "alert": "AvailabilityFastBurn",
+        "slo": "availability",
+        "short_s": 10,
+        "long_s": 60,
+        "threshold": 14.4,
+        "short_at_fire": 100,
+        "long_at_fire": 22.413793,
+        "short_at_clear": 12.5,
+        "long_at_clear": 68.965517,
+        "firing_samples": 17,
+        "firing_ms": 14387,
+        "recovery_ms": 7395,
+        "fingerprint": "f844da1d06436863"
+      },
+      {
+        "phase": "errors",
+        "alert": "AvailabilitySlowBurn",
+        "slo": "availability",
+        "short_s": 30,
+        "long_s": 180,
+        "threshold": 6,
+        "short_at_fire": 25,
+        "long_at_fire": 227.660782,
+        "short_at_clear": 3.571429,
+        "long_at_clear": 87.640449,
+        "firing_samples": 30,
+        "firing_ms": 8389,
+        "recovery_ms": 28402,
+        "fingerprint": "ebcb4b3715ad5dbb"
+      },
+      {
+        "phase": "latency",
+        "alert": "LatencyFastBurn",
+        "slo": "latency",
+        "short_s": 10,
+        "long_s": 60,
+        "threshold": 14.4,
+        "short_at_fire": 100,
+        "long_at_fire": 21.37931,
+        "short_at_clear": 1.25,
+        "long_at_clear": 69.137931,
+        "firing_samples": 18,
+        "firing_ms": 14387,
+        "recovery_ms": 10395,
+        "fingerprint": "aab06942f6ce462b"
+      },
+      {
+        "phase": "latency",
+        "alert": "LatencySlowBurn",
+        "slo": "latency",
+        "short_s": 30,
+        "long_s": 180,
+        "threshold": 6,
+        "short_at_fire": 51.428571,
+        "long_at_fire": 8.258427,
+        "short_at_clear": 0.357143,
+        "long_at_clear": 22.640449,
+        "firing_samples": 27,
+        "firing_ms": 16387,
+        "recovery_ms": 30396,
+        "fingerprint": "54d0db7e01c9da6d"
+      }
+    ],
+    "service_firing": 0
+  },
+  "drill": [
+    {
+      "phase": "outage",
+      "start_ms": 1798798745351,
+      "end_ms": 1798798785351,
+      "counts": {
+        "503": 400
+      },
+      "p95_ms": 0.824
+    },
+    {
+      "phase": "errors",
+      "start_ms": 1798798885351,
+      "end_ms": 1798798925351,
+      "counts": {
+        "200": 360,
+        "500": 40
+      },
+      "p95_ms": 1.142
+    },
+    {
+      "phase": "latency",
+      "start_ms": 1798799025351,
+      "end_ms": 1798799065351,
+      "counts": {
+        "200": 400
+      },
+      "p95_ms": 81.338
+    }
+  ],
+  "notifications": [
+    {
+      "received_ms": 1798798753742,
+      "receiver": "lab-webhook",
+      "status": "firing",
+      "labels": {
+        "alertname": "AvailabilityFastBurn",
+        "job": "rollout-drill",
+        "severity": "critical",
+        "slo": "availability"
+      },
+      "annotations": {
+        "summary": "Availability fast burn for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:19:12.731Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "f844da1d06436863"
+    },
+    {
+      "received_ms": 1798798762209,
+      "receiver": "lab-webhook",
+      "status": "firing",
+      "labels": {
+        "alertname": "ApplicationUnavailable",
+        "job": "rollout-drill",
+        "severity": "critical"
+      },
+      "annotations": {
+        "description": "Check Service endpoints, readiness and the client stream.",
+        "summary": "No successful responses for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:19:21.203Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "99c23851dc25cdd4"
+    },
+    {
+      "received_ms": 1798798789214,
+      "receiver": "lab-webhook",
+      "status": "resolved",
+      "labels": {
+        "alertname": "ApplicationUnavailable",
+        "job": "rollout-drill",
+        "severity": "critical"
+      },
+      "annotations": {
+        "description": "Check Service endpoints, readiness and the client stream.",
+        "summary": "No successful responses for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:19:21.203Z",
+      "endsAt": "2027-01-01T10:19:47.203Z",
+      "fingerprint": "99c23851dc25cdd4"
+    },
+    {
+      "received_ms": 1798798795749,
+      "receiver": "lab-webhook",
+      "status": "resolved",
+      "labels": {
+        "alertname": "AvailabilityFastBurn",
+        "job": "rollout-drill",
+        "severity": "critical",
+        "slo": "availability"
+      },
+      "annotations": {
+        "summary": "Availability fast burn for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:19:12.731Z",
+      "endsAt": "2027-01-01T10:19:54.731Z",
+      "fingerprint": "f844da1d06436863"
+    },
+    {
+      "received_ms": 1798798893740,
+      "receiver": "lab-webhook",
+      "status": "firing",
+      "labels": {
+        "alertname": "AvailabilitySlowBurn",
+        "job": "rollout-drill",
+        "severity": "warning",
+        "slo": "availability"
+      },
+      "annotations": {
+        "summary": "Availability slow burn for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:21:32.731Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "ebcb4b3715ad5dbb"
+    },
+    {
+      "received_ms": 1798798899738,
+      "receiver": "lab-webhook",
+      "status": "firing",
+      "labels": {
+        "alertname": "AvailabilityFastBurn",
+        "job": "rollout-drill",
+        "severity": "critical",
+        "slo": "availability"
+      },
+      "annotations": {
+        "summary": "Availability fast burn for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:21:38.731Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "f844da1d06436863"
+    },
+    {
+      "received_ms": 1798798900208,
+      "receiver": "lab-webhook",
+      "status": "firing",
+      "labels": {
+        "alertname": "HighErrorRate",
+        "job": "rollout-drill",
+        "severity": "warning"
+      },
+      "annotations": {
+        "description": "Check client status, timeouts and returned versions.",
+        "summary": "More than 1% failed responses for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:21:39.203Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "4ceceaf6e4a31225"
+    },
+    {
+      "received_ms": 1798798932746,
+      "receiver": "lab-webhook",
+      "status": "resolved",
+      "labels": {
+        "alertname": "AvailabilityFastBurn",
+        "job": "rollout-drill",
+        "severity": "critical",
+        "slo": "availability"
+      },
+      "annotations": {
+        "summary": "Availability fast burn for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:21:38.731Z",
+      "endsAt": "2027-01-01T10:22:12.731Z",
+      "fingerprint": "f844da1d06436863"
+    },
+    {
+      "received_ms": 1798798936215,
+      "receiver": "lab-webhook",
+      "status": "resolved",
+      "labels": {
+        "alertname": "HighErrorRate",
+        "job": "rollout-drill",
+        "severity": "warning"
+      },
+      "annotations": {
+        "description": "Check client status, timeouts and returned versions.",
+        "summary": "More than 1% failed responses for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:21:39.203Z",
+      "endsAt": "2027-01-01T10:22:15.203Z",
+      "fingerprint": "4ceceaf6e4a31225"
+    },
+    {
+      "received_ms": 1798798953753,
+      "receiver": "lab-webhook",
+      "status": "resolved",
+      "labels": {
+        "alertname": "AvailabilitySlowBurn",
+        "job": "rollout-drill",
+        "severity": "warning",
+        "slo": "availability"
+      },
+      "annotations": {
+        "summary": "Availability slow burn for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:21:32.731Z",
+      "endsAt": "2027-01-01T10:22:32.731Z",
+      "fingerprint": "ebcb4b3715ad5dbb"
+    },
+    {
+      "received_ms": 1798799039738,
+      "receiver": "lab-webhook",
+      "status": "firing",
+      "labels": {
+        "alertname": "LatencyFastBurn",
+        "job": "rollout-drill",
+        "severity": "critical",
+        "slo": "latency"
+      },
+      "annotations": {
+        "summary": "Latency fast burn for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:23:58.731Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "aab06942f6ce462b"
+    },
+    {
+      "received_ms": 1798799040208,
+      "receiver": "lab-webhook",
+      "status": "firing",
+      "labels": {
+        "alertname": "HighLatency",
+        "job": "rollout-drill",
+        "severity": "warning"
+      },
+      "annotations": {
+        "description": "Check latency, CPU, working sets and connection tracking.",
+        "summary": "Client p95 above 50 ms for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:23:59.203Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "a73f26f616c4a327"
+    },
+    {
+      "received_ms": 1798799041738,
+      "receiver": "lab-webhook",
+      "status": "firing",
+      "labels": {
+        "alertname": "LatencySlowBurn",
+        "job": "rollout-drill",
+        "severity": "warning",
+        "slo": "latency"
+      },
+      "annotations": {
+        "summary": "Latency slow burn for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:24:00.731Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "54d0db7e01c9da6d"
+    },
+    {
+      "received_ms": 1798799075746,
+      "receiver": "lab-webhook",
+      "status": "resolved",
+      "labels": {
+        "alertname": "LatencyFastBurn",
+        "job": "rollout-drill",
+        "severity": "critical",
+        "slo": "latency"
+      },
+      "annotations": {
+        "summary": "Latency fast burn for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:23:58.731Z",
+      "endsAt": "2027-01-01T10:24:34.731Z",
+      "fingerprint": "aab06942f6ce462b"
+    },
+    {
+      "received_ms": 1798799076218,
+      "receiver": "lab-webhook",
+      "status": "resolved",
+      "labels": {
+        "alertname": "HighLatency",
+        "job": "rollout-drill",
+        "severity": "warning"
+      },
+      "annotations": {
+        "description": "Check latency, CPU, working sets and connection tracking.",
+        "summary": "Client p95 above 50 ms for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:23:59.203Z",
+      "endsAt": "2027-01-01T10:24:35.203Z",
+      "fingerprint": "a73f26f616c4a327"
+    },
+    {
+      "received_ms": 1798799095747,
+      "receiver": "lab-webhook",
+      "status": "resolved",
+      "labels": {
+        "alertname": "LatencySlowBurn",
+        "job": "rollout-drill",
+        "severity": "warning",
+        "slo": "latency"
+      },
+      "annotations": {
+        "summary": "Latency slow burn for rollout-drill"
+      },
+      "startsAt": "2027-01-01T10:24:00.731Z",
+      "endsAt": "2027-01-01T10:24:54.731Z",
+      "fingerprint": "54d0db7e01c9da6d"
+    }
+  ],
+  "service_firing": 0,
+  "probes": 240,
+  "direct_http_503": 5,
+  "rollbacks": 5,
+  "monitoring": {
+    "panels": 27,
+    "targets": 58,
+    "service_scrapes": 300,
+    "drill_scrapes": 300,
+    "max_scrape_gap_s": 2.003000020980835,
+    "histogram_ms": {
+      "p50_ms": 0.14023388032353196,
+      "p95_ms": 0.3073980605725208,
+      "p99_ms": 0.7553930405752411
+    }
+  }
+}

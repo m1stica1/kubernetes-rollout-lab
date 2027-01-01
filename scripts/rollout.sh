@@ -132,6 +132,7 @@ if (( soak )); then
     echo "Choose a fresh LOAD_DIR for each soak" >&2
     exit 1
   fi
+  n create configmap rule-tests --from-file=tests/alert-rules.test.yml --from-file=tests/slo-rules.test.yml
   n create configmap rollout-dashboards --from-file=monitoring/dashboards
   n create configmap exporter-code --from-file=monitoring/serve.py
   n create configmap alert-code --from-file=monitoring/receiver.py --from-file=monitoring/drill.py
@@ -147,7 +148,8 @@ if (( soak )); then
       exit 1
     fi
   done
-  n exec deployment/prometheus -- /bin/promtool check rules /etc/prometheus/alerts.yml
+  n exec deployment/prometheus -- /bin/promtool check rules /etc/prometheus/{alerts,slo}.yml
+  n exec deployment/prometheus -- /bin/promtool test rules /etc/prometheus/{alert,slo}-rules.test.yml
   # A single loopback port reaches both dashboard APIs and the Grafana data source.
   kubectl --kubeconfig "$config" --context "kind-$cluster" --namespace rollout-lab \
     port-forward --address 127.0.0.1 service/grafana :3000 > "$tmp/forward.log" 2>&1 &
@@ -370,6 +372,7 @@ if (( soak )); then
   python3 scripts/check_alerts.py "$grafana_port" "$load_dir"
   python3 scripts/analyze_soak.py "$load_dir"
   python3 scripts/check_monitoring.py verify "$grafana_port" "$load_dir"
+  python3 scripts/check_slo.py "$grafana_port" "$load_dir"
   if [[ ${CAPTURE_GRAFANA:-0} == 1 ]]; then
     start_ms=$(cat "$load_dir/start-ms.txt")
     python3 scripts/capture_grafana.py "$grafana_port" "$load_dir" "$start_ms" "$((start_ms+600000))" \

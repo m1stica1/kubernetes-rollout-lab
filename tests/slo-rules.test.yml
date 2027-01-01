@@ -1,0 +1,130 @@
+# Extract slo.yml from prometheus-config alongside this file before using promtool.
+rule_files: [slo.yml]
+evaluation_interval: 2s
+tests:
+  - name: healthy traffic preserves both budgets
+    interval: 2s
+    input_series:
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x110'}
+      - {series: 'rollout_requests_total{job="rollout",result="ok"}', values: '0+10000x110'}
+      - {series: 'rollout_requests_total{job="rollout",result="error"}', values: '0x110'}
+      - {series: 'rollout_request_duration_seconds_bucket{job="rollout",le="0.01"}', values: '0+10000x110'}
+    promql_expr_test:
+      - expr: 'sum(rollout:budget_remaining_ratio)'
+        eval_time: 200s
+        exp_samples: [{labels: '{}', value: 2}]
+      - expr: 'count(rollout:burn_rate == 0)'
+        eval_time: 200s
+        exp_samples: [{labels: '{}', value: 8}]
+      - {expr: 'ALERTS', eval_time: 200s, exp_samples: []}
+
+  - name: sustained 20x burn needs full windows and clears on short-window recovery
+    interval: 2s
+    input_series:
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x130'}
+      - {series: 'rollout_requests_total{job="rollout",result="ok"}', values: '0+9800x100 990000+10000x29'}
+      - {series: 'rollout_requests_total{job="rollout",result="error"}', values: '0+200x100 20000x29'}
+      - {series: 'rollout_request_duration_seconds_bucket{job="rollout",le="0.01"}', values: '0+8000x100 810000+10000x29'}
+    alert_rule_test:
+      - {eval_time: 62s, alertname: AvailabilityFastBurn, exp_alerts: []}
+      - {eval_time: 62s, alertname: LatencyFastBurn, exp_alerts: []}
+      - {eval_time: 182s, alertname: AvailabilitySlowBurn, exp_alerts: []}
+      - {eval_time: 182s, alertname: LatencySlowBurn, exp_alerts: []}
+      - eval_time: 64s
+        alertname: AvailabilityFastBurn
+        exp_alerts:
+          - exp_labels: {job: rollout, slo: availability, severity: critical}
+            exp_annotations: {summary: "Availability fast burn for rollout"}
+      - eval_time: 184s
+        alertname: AvailabilitySlowBurn
+        exp_alerts:
+          - exp_labels: {job: rollout, slo: availability, severity: warning}
+            exp_annotations: {summary: "Availability slow burn for rollout"}
+      - eval_time: 64s
+        alertname: LatencyFastBurn
+        exp_alerts:
+          - exp_labels: {job: rollout, slo: latency, severity: critical}
+            exp_annotations: {summary: "Latency fast burn for rollout"}
+      - eval_time: 184s
+        alertname: LatencySlowBurn
+        exp_alerts:
+          - exp_labels: {job: rollout, slo: latency, severity: warning}
+            exp_annotations: {summary: "Latency slow burn for rollout"}
+    promql_expr_test:
+      - expr: 'round(min(rollout:budget_remaining_ratio), 0.001)'
+        eval_time: 200s
+        exp_samples: [{labels: '{}', value: -19}]
+      - expr: 'count(rollout:burn_rate{window=~"60s|180s"} > 6)'
+        eval_time: 232s
+        exp_samples: [{labels: '{}', value: 4}]
+      - {expr: 'ALERTS', eval_time: 232s, exp_samples: []}
+
+  - name: a six-second spike exceeds the short windows alone
+    interval: 2s
+    input_series:
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x110'}
+      - {series: 'rollout_requests_total{job="rollout",result="ok"}', values: '0+10000x100 1009000+9000x2 1037000+10000x6'}
+      - {series: 'rollout_requests_total{job="rollout",result="error"}', values: '0x100 1000+1000x2 3000x6'}
+      - {series: 'rollout_request_duration_seconds_bucket{job="rollout",le="0.01"}', values: '0+10000x100 1003000+3000x2 1019000+10000x6'}
+    promql_expr_test:
+      - expr: 'count(rollout:burn_rate{window=~"10s|30s"} > 14.4)'
+        eval_time: 206s
+        exp_samples: [{labels: '{}', value: 4}]
+      - {expr: 'ALERTS', eval_time: 206s, exp_samples: []}
+
+  - name: matching both SLOs consumes each budget exactly
+    interval: 2s
+    input_series:
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x110'}
+      - {series: 'rollout_requests_total{job="rollout",result="ok"}', values: '0+9990x110'}
+      - {series: 'rollout_requests_total{job="rollout",result="error"}', values: '0+10x110'}
+      - {series: 'rollout_request_duration_seconds_bucket{job="rollout",le="0.01"}', values: '0+9900x110'}
+    promql_expr_test:
+      - expr: 'round(rollout:slo_ratio, 0.001)'
+        eval_time: 200s
+        exp_samples:
+          - {labels: '{job="rollout",slo="availability"}', value: 0.999}
+          - {labels: '{job="rollout",slo="latency"}', value: 0.99}
+      - expr: 'count(abs(rollout:budget_remaining_ratio) < 1e-8)'
+        eval_time: 200s
+        exp_samples: [{labels: '{}', value: 2}]
+      - {expr: 'ALERTS', eval_time: 200s, exp_samples: []}
+
+  - name: 8x sustained consumption triggers slow burn alone
+    interval: 2s
+    input_series:
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x110'}
+      - {series: 'rollout_requests_total{job="rollout",result="ok"}', values: '0+9920x110'}
+      - {series: 'rollout_requests_total{job="rollout",result="error"}', values: '0+80x110'}
+      - {series: 'rollout_request_duration_seconds_bucket{job="rollout",le="0.01"}', values: '0+9200x110'}
+    promql_expr_test:
+      - expr: 'count(ALERTS{alertname=~".*SlowBurn",alertstate="firing"})'
+        eval_time: 200s
+        exp_samples: [{labels: '{}', value: 2}]
+      - {expr: 'ALERTS{alertname=~".*FastBurn"}', eval_time: 200s, exp_samples: []}
+
+  - name: idle counters cannot trigger burn alerts
+    interval: 2s
+    input_series:
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x110'}
+      - {series: 'rollout_requests_total{job="rollout",result="ok"}', values: '0x110'}
+      - {series: 'rollout_requests_total{job="rollout",result="error"}', values: '0x110'}
+      - {series: 'rollout_request_duration_seconds_bucket{job="rollout",le="0.01"}', values: '0x110'}
+    promql_expr_test:
+      - {expr: 'ALERTS', eval_time: 200s, exp_samples: []}
+      - {expr: 'rollout:slo_ratio', eval_time: 200s, exp_samples: []}
+      - {expr: 'rollout:burn_rate', eval_time: 200s, exp_samples: []}
+
+  - name: 14.4x and 6x are strict thresholds
+    interval: 2s
+    input_series:
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x110'}
+      - {series: 'rollout_requests_total{job="rollout",result="ok"}', values: '0+9856x110'}
+      - {series: 'rollout_requests_total{job="rollout",result="error"}', values: '0+144x110'}
+      - {series: 'rollout_request_duration_seconds_bucket{job="rollout",le="0.01"}', values: '0+9400x110'}
+    promql_expr_test:
+      - {expr: 'ALERTS{alertname="AvailabilityFastBurn"}', eval_time: 200s, exp_samples: []}
+      - {expr: 'ALERTS{alertname="LatencySlowBurn"}', eval_time: 200s, exp_samples: []}
+      - expr: 'count(ALERTS{alertname="AvailabilitySlowBurn",alertstate="firing"})'
+        eval_time: 200s
+        exp_samples: [{labels: '{}', value: 1}]
