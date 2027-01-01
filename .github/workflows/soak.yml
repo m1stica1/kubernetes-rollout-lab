@@ -58,6 +58,7 @@ jobs:
           test "$(grep -c '^Verified cycle .* through rollback$' "$LOAD_DIR/rollout.log")" -eq 5
           test "$(grep -c '^PASS: 12/12 Service requests' "$LOAD_DIR/rollout.log")" -eq 20
           test "$(grep -c '^PASS: direct v3 Pod /healthz returned HTTP 503' "$LOAD_DIR/rollout.log")" -eq 5
+          grep -q '^PASS: Alertmanager verified' "$LOAD_DIR/rollout.log"
       - name: Save soak results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
@@ -72,6 +73,9 @@ jobs:
             ${{ runner.temp }}/soak/live.jsonl
             ${{ runner.temp }}/soak/start-ms.txt
             ${{ runner.temp }}/soak/monitoring.json
+            ${{ runner.temp }}/soak/notifications.jsonl
+            ${{ runner.temp }}/soak/drill.jsonl
+            ${{ runner.temp }}/soak/alerts.json
             ${{ runner.temp }}/soak/panels.csv
             ${{ runner.temp }}/soak/*.png
             ${{ runner.temp }}/soak/rollout.log

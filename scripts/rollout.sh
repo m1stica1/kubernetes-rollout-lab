@@ -134,8 +134,12 @@ if (( soak )); then
   fi
   n create configmap rollout-dashboards --from-file=monitoring/dashboards
   n create configmap exporter-code --from-file=monitoring/serve.py
-  sed "s|rollout-lab:v1|$image:v1|g" monitoring/manifests.yaml | k apply -f -
-  for app in exporter prometheus grafana; do
+  n create configmap alert-code --from-file=monitoring/receiver.py --from-file=monitoring/drill.py
+  k apply -f monitoring/alertmanager.yaml
+  for manifest in monitoring/alert-lab.yaml monitoring/manifests.yaml; do
+    sed "s|rollout-lab:v1|$image:v1|g" "$manifest" | k apply -f -
+  done
+  for app in exporter alert-receiver alert-drill alertmanager prometheus grafana; do
     if ! n rollout status "deployment/$app" --timeout=150s; then
       n get pods -o wide
       n get events --sort-by=.lastTimestamp | tail -n 25
@@ -143,6 +147,7 @@ if (( soak )); then
       exit 1
     fi
   done
+  n exec deployment/prometheus -- /bin/promtool check rules /etc/prometheus/alerts.yml
   # A single loopback port reaches both dashboard APIs and the Grafana data source.
   kubectl --kubeconfig "$config" --context "kind-$cluster" --namespace rollout-lab \
     port-forward --address 127.0.0.1 service/grafana :3000 > "$tmp/forward.log" 2>&1 &
@@ -322,6 +327,14 @@ if (( soak )); then
   echo "$start_us" > "$load_dir/window-us.txt"
   python3 -c 'import sys,time; print((time.time_ns() - time.monotonic_ns() + int(sys.argv[1])*1000)//1000000)' \
     "$start_us" > "$load_dir/start-ms.txt"
+  # Only the isolated fixture reads this clock marker. No change to Service routing.
+  n exec -i deployment/alert-drill -- python -c '
+from pathlib import Path
+import sys
+marker = Path("/drill/start.tmp")
+marker.write_text(str(int(sys.stdin.read())))
+marker.replace("/drill/start-ms.txt")
+' < "$load_dir/start-ms.txt"
 else
   apply_v1
 fi
@@ -352,6 +365,9 @@ for fd in "${phase_fds[@]}"; do exec {fd}>&-; done
 if (( soak )); then
   wait "$publisher"
   publisher=
+  n exec deployment/alert-receiver -- cat /events/notifications.jsonl > "$load_dir/notifications.jsonl"
+  n exec deployment/alert-drill -- cat /drill/phases.jsonl > "$load_dir/drill.jsonl"
+  python3 scripts/check_alerts.py "$grafana_port" "$load_dir"
   python3 scripts/analyze_soak.py "$load_dir"
   python3 scripts/check_monitoring.py verify "$grafana_port" "$load_dir"
   if [[ ${CAPTURE_GRAFANA:-0} == 1 ]]; then

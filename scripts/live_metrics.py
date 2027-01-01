@@ -123,6 +123,8 @@ def stream(folder, capacity, stop):
                     for line in complete_lines(clients[client]):
                         metrics.update(client, json.loads(line), start)
             payload = metrics.render(latest(folder / "resources.csv"), latest(folder / "pods.csv"), capacity)
+            active = start is not None and time.monotonic_ns() // 1000 < start + SECONDS * SECOND
+            payload += f"rollout_window_active {int(active)}\n"
             print(json.dumps(payload), flush=True)
             if stop.exists() or len(metrics.finished) == len(CLIENTS):
                 return

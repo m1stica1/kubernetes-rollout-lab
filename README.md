@@ -4,7 +4,7 @@
 
 What happens when a new Pod starts but fails its readiness probe? This AI-assisted learning lab rolls out three releases in a local kind cluster. An in-cluster client compares the failing Pod’s health response with the version clients receive through the Service.
 
-[Architecture](#architecture) · [Continuous load](#continuous-load) · [Monitoring](#prometheus-and-grafana) · [Ten-minute soak](#ten-minute-soak-test) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
+[Architecture](#architecture) · [Continuous load](#continuous-load) · [Monitoring](#prometheus-and-grafana) · [Alerts](#alertmanager) · [Ten-minute soak](#ten-minute-soak-test) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
 
 ## Architecture
 
@@ -79,9 +79,23 @@ CI queried Grafana during every failed rollout and checked **38 queries across 1
 
 [Setup and dashboard guide](docs/monitoring.md) · [Recorded measurements](evidence/monitoring-53117434546.json) · [Run the soak](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml)
 
+## Alertmanager
+
+[Soak #3](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53121396860) verified the path from Prometheus rules through Alertmanager 0.35.1 to an internal webhook. The measured Service handled **3,000,001 requests at 5000.002 requests/s for 600 seconds**, with zero errors and **no firing Service alerts** across five failed v3 rollouts and successful rollbacks.
+
+The same rules monitored an isolated HTTP fixture. A complete outage, partial errors and slow responses produced **three firing and three resolved notifications**. Each pair matched the corresponding Prometheus history. The drill traffic is excluded from Service measurements.
+
+| Alert | Condition over 10 s | Hold | First delivery after fault | Recovery delivery after restoration |
+| --- | --- | ---: | ---: | ---: |
+| `ApplicationUnavailable` | No successful responses | 6 s | 16.780 s | 3.785 s |
+| `HighErrorRate` | More than 1% failed with some successes | 12 s | 14.774 s | 7.781 s |
+| `HighLatency` | p95 above 50 ms | 10 s | 12.773 s | 11.782 s |
+
+[Alert rules and drill guide](docs/alertmanager.md) · [Notification evidence](evidence/alertmanager-53121396860.json) · [Run the soak](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml)
+
 ## Ten-minute soak test
 
-The [soak workflow](.github/workflows/soak.yml) starts the monitoring stack and keeps the same ten clients and the same ClusterIP for **600 seconds at a target of 5,000 requests/s**. It starts the measurement after both v1 endpoints are ready and all ten clients have made their first request. The regular rollout check still covers cold start.
+The [soak workflow](.github/workflows/soak.yml) starts monitoring and the isolated alert drill. It keeps the same ten clients and the same ClusterIP for **600 seconds at a target of 5,000 requests/s**. It starts the measurement after both v1 endpoints are ready and all ten clients have made their first request. The regular rollout check still covers cold start.
 
 Each of five cycles has a 120-second budget. The runner promotes v1 to v2, waits for the old endpoints to drain, deploys unhealthy v3 and checks the progress deadline, Pod health and Service routing. It then rolls back explicitly, verifies that v3 is gone and keeps traffic flowing to v2 for the rest of the interval. Cycles 2–5 also include the rolling return to v1. A direct HTTP 503 from the v3 Pod is required. Any HTTP 503 through the Service fails the test.
 

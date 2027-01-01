@@ -79,10 +79,10 @@ def live(api, folder, cycle):
     values = {name: api.scalar(expr) for name, expr in {
         "cycle": "max(rollout_cycle)", "rejected": 'max(rollout_phase{phase="rejected"})',
         "up": 'min(up{job="rollout"})', "clients": "max(rollout_clients)",
-        "rps": "sum(rate(rollout_requests_total[20s]))",
-        "errors": 'sum(rollout_requests_total{result="error"})',
-        "v3": 'sum(rollout_requests_total{version="v3"})',
-        "p95_ms": "1000 * histogram_quantile(0.95, sum by (le) (rate(rollout_request_duration_seconds_bucket[20s])))",
+        "rps": 'sum(rate(rollout_requests_total{job="rollout"}[20s]))',
+        "errors": 'sum(rollout_requests_total{job="rollout",result="error"})',
+        "v3": 'sum(rollout_requests_total{job="rollout",version="v3"})',
+        "p95_ms": '1000 * histogram_quantile(0.95, sum by (le) (rate(rollout_request_duration_seconds_bucket{job="rollout"}[20s])))',
         "cores": "max(rollout_node_cpu_cores)", "bytes": "max(rollout_node_memory_bytes)",
         "age": "time() - max(rollout_snapshot_timestamp_seconds)",
     }.items()}
@@ -99,17 +99,17 @@ def live(api, folder, cycle):
 
 def compare(api, report):
     expected = report["overall"]
-    counters = {v: api.scalar(f'sum(rollout_requests_total{{version="{v}"}})')
+    counters = {v: api.scalar(f'sum(rollout_requests_total{{job="rollout",version="{v}"}})')
                 for v in ("v1", "v2", "v3", "unknown")}
-    errors = api.scalar('sum(rollout_requests_total{result="error"})')
-    count = api.scalar("sum(rollout_request_duration_seconds_count)")
+    errors = api.scalar('sum(rollout_requests_total{job="rollout",result="error"})')
+    count = api.scalar('sum(rollout_request_duration_seconds_count{job="rollout"})')
     require(sum(counters.values()) == count == expected["requests"], "Request count mismatch")
     require(errors == expected["errors"] == 0, "Prometheus detected Service errors")
     for v, value in counters.items():
         require(value == expected["versions"].get(v, 0), f"Version count mismatch for {v}")
     # Exact nearest ranks must lie in the same buckets as the observed histogram.
     buckets = sorted((float(s["metric"]["le"]), int(s["value"][1]))
-                     for s in api.prom("rollout_request_duration_seconds_bucket"))
+                     for s in api.prom('rollout_request_duration_seconds_bucket{job="rollout"}'))
     require(buckets and buckets[-1] == (math.inf, count), "Missing histogram observations")
     estimates = {}
     for p in (50, 95, 99):
@@ -122,7 +122,7 @@ def compare(api, report):
                 break
             lower = upper
         estimates[f"p{p}_ms"] = api.scalar(
-            f"1000 * histogram_quantile({p / 100}, sum by (le) (rollout_request_duration_seconds_bucket))")
+            f'1000 * histogram_quantile({p / 100}, sum by (le) (rollout_request_duration_seconds_bucket{{job="rollout"}}))')
     return dict(versions=counters, requests=count, errors=errors, histogram_ms=estimates)
 
 
