@@ -1,0 +1,114 @@
+# Copy alerts.yml from prometheus-config alongside this file before running promtool.
+rule_files: [alerts.yml]
+evaluation_interval: 2s
+tests:
+  - name: complete outage on the measured job fires only the critical alert
+    interval: 2s
+    input_series:
+      - series: 'rollout_window_active{job="rollout"}'
+        values: '1x22'
+      - series: 'rollout_requests_total{job="rollout",result="ok"}'
+        values: '0x15 10000+10000x6'
+      - series: 'rollout_requests_total{job="rollout",result="error"}'
+        values: '0+10000x15 150000x6'
+    alert_rule_test:
+      - eval_time: 6s
+        alertname: ApplicationUnavailable
+        exp_alerts: []
+      - eval_time: 20s
+        alertname: ApplicationUnavailable
+        exp_alerts:
+          - exp_labels: {job: rollout, severity: critical}
+            exp_annotations:
+              summary: "No successful responses for rollout"
+              description: "Check Service endpoints, readiness and the client stream."
+      - eval_time: 20s
+        alertname: HighErrorRate
+        exp_alerts: []
+      - eval_time: 40s
+        alertname: ApplicationUnavailable
+        exp_alerts: []
+  - name: zero traffic only fires within the measurement window
+    interval: 2s
+    input_series:
+      - series: 'rollout_window_active{job="rollout"}'
+        values: '0x10 1x10 0x5'
+      - series: 'rollout_requests_total{job="rollout",result="ok"}'
+        values: '0x26'
+    alert_rule_test:
+      - eval_time: 20s
+        alertname: ApplicationUnavailable
+        exp_alerts: []
+      - eval_time: 36s
+        alertname: ApplicationUnavailable
+        exp_alerts:
+          - exp_labels: {job: rollout, severity: critical}
+            exp_annotations:
+              summary: "No successful responses for rollout"
+              description: "Check Service endpoints, readiness and the client stream."
+      - eval_time: 48s
+        alertname: ApplicationUnavailable
+        exp_alerts: []
+  - name: an isolated 10 percent failure rate cannot dilute a healthy Service
+    interval: 2s
+    input_series:
+      - series: 'rollout_requests_total{job="rollout",result="ok"}'
+        values: '0+10000x20'
+      - series: 'rollout_requests_total{job="rollout",result="error"}'
+        values: '0x20'
+      - series: 'rollout_requests_total{job="rollout-drill",result="ok"}'
+        values: '0+18x20'
+      - series: 'rollout_requests_total{job="rollout-drill",result="error"}'
+        values: '0+2x20'
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: HighErrorRate
+        exp_alerts: []
+      - eval_time: 30s
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels: {job: rollout-drill, severity: warning}
+            exp_annotations:
+              summary: "More than 1% failed responses for rollout-drill"
+              description: "Check client status, timeouts and returned versions."
+  - name: one percent exactly stays quiet, two percent fires on the measured Service
+    interval: 2s
+    input_series:
+      - series: 'rollout_requests_total{job="rollout",result="ok"}'
+        values: '0+9900x15 158300+9800x16'
+      - series: 'rollout_requests_total{job="rollout",result="error"}'
+        values: '0+100x15 1700+200x16'
+    alert_rule_test:
+      - eval_time: 28s
+        alertname: HighErrorRate
+        exp_alerts: []
+      - eval_time: 60s
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels: {job: rollout, severity: warning}
+            exp_annotations:
+              summary: "More than 1% failed responses for rollout"
+              description: "Check client status, timeouts and returned versions."
+  - name: sustained p95 above 50 ms, then normal latency
+    interval: 2s
+    input_series:
+      - series: 'rollout_request_duration_seconds_bucket{job="rollout",le="0.05"}'
+        values: '0x15 10000+10000x14'
+      - series: 'rollout_request_duration_seconds_bucket{job="rollout",le="0.1"}'
+        values: '0+10000x30'
+      - series: 'rollout_request_duration_seconds_bucket{job="rollout",le="+Inf"}'
+        values: '0+10000x30'
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: HighLatency
+        exp_alerts: []
+      - eval_time: 24s
+        alertname: HighLatency
+        exp_alerts:
+          - exp_labels: {job: rollout, severity: warning}
+            exp_annotations:
+              summary: "Client p95 above 50 ms for rollout"
+              description: "Check latency, CPU, working sets and connection tracking."
+      - eval_time: 50s
+        alertname: HighLatency
+        exp_alerts: []

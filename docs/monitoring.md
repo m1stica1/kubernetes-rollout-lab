@@ -1,6 +1,6 @@
 # Monitoring the Kubernetes rollout
 
-The [soak workflow](../.github/workflows/soak.yml) creates Prometheus, Grafana and a metrics exporter in the same disposable kind cluster as the web service. The ordinary push and PR checks keep their shorter cold-start test.
+The [soak workflow](../.github/workflows/soak.yml) creates Prometheus, Grafana and a metrics exporter in the same disposable kind cluster as the web service. It also provisions [Alertmanager and an isolated alert drill](alertmanager.md). The ordinary push and PR checks keep their shorter cold-start test.
 
 ## Live data path
 
@@ -13,6 +13,9 @@ flowchart LR
     C -->|"kubectl exec · atomic snapshots"| E["Exporter · 9100"]
     P["Prometheus · 9090"] -->|"scrape every 2 s"| E
     G["Grafana · 3000"] -->|"PromQL"| P
+    P -->|"scrape"| D["Isolated HTTP drill"]
+    P -->|"alerts by job"| A["Alertmanager · 9093"]
+    A -->|"notifications"| H["Internal webhook"]
 ```
 
 [The collector](../scripts/live_metrics.py) tails the ten request logs while the rollout is in progress. It counts a request in the common 600-second window according to its start time, including replies that arrive after stop. It updates a classic latency histogram in seconds and counts completions by version and outcome. The client already checks the complete response, including JSON, status and deadline. HTTP 200 from a disallowed version counts as an error. The five direct v3 health checks and 240 independent probes use separate connections and stay outside the counters.
@@ -68,6 +71,7 @@ The `soak-results` artifact contains the following files in addition to the ordi
 
 | File | Contents |
 | --- | --- |
+| `alerts.json`, `drill.jsonl`, `notifications.jsonl` | [Alertmanager delivery and recovery evidence](alertmanager.md) |
 | `monitoring.json` | Panel statistics, scrape coverage, live checks, final Prometheus counters and histogram estimates |
 | `panels.csv` | Results of each panel target on a five-second grid after 20 seconds of warm-up |
 | `live.jsonl` | One Grafana check per rejected v3 rollout |

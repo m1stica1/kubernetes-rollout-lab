@@ -1,0 +1,715 @@
+{
+  "run": "https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53121396860",
+  "commit": "4310a9b0750f8be79900e8e1342a54392b8cc79f",
+  "environment": "Lab versions: kind 0.33.0, kubectl 1.37.0, Kubernetes 1.37.0",
+  "sha256": {
+    "soak-results": "b9555ef21f9877f9cde88b2d3001616f922c6ea060ee4d9a5be9293e0d6cea44",
+    "soak-clients-a": "ebd49368e7eecf90ef53c89b778d67fac48c8b01ca1161e0205fd6b900f04cd7",
+    "soak-clients-b": "44b818770ce763c499a04b38fc9bc1bed15aeffa983c350ff739b60831f2581f",
+    "soak-clients-c": "b75e1b9e08e7f7ea915e22c1e56ad4245f3ab2ac8e31d17e7ee4f09c3bb27b51"
+  },
+  "alertmanager": "0.35.1",
+  "prometheus": "3.17.0",
+  "alerts": {
+    "start_ms": 1798796939419,
+    "duration_s": 600,
+    "drill": [
+      {
+        "phase": "outage",
+        "start_ms": 1798796999434,
+        "end_ms": 1798797039434,
+        "counts": {
+          "503": 400
+        },
+        "p95_ms": 0.68
+      },
+      {
+        "phase": "errors",
+        "start_ms": 1798797139434,
+        "end_ms": 1798797179434,
+        "counts": {
+          "200": 360,
+          "500": 40
+        },
+        "p95_ms": 0.807
+      },
+      {
+        "phase": "latency",
+        "start_ms": 1798797279434,
+        "end_ms": 1798797319434,
+        "counts": {
+          "200": 400
+        },
+        "p95_ms": 81.192
+      }
+    ],
+    "notifications": [
+      {
+        "received_ms": 1798797016214,
+        "receiver": "lab-webhook",
+        "status": "firing",
+        "labels": {
+          "alertname": "ApplicationUnavailable",
+          "job": "rollout-drill",
+          "severity": "critical"
+        },
+        "annotations": {
+          "description": "Check Service endpoints, readiness and the client stream.",
+          "summary": "No successful responses for rollout-drill"
+        },
+        "startsAt": "2027-01-01T09:50:15.203Z",
+        "endsAt": "0001-01-01T00:00:00Z",
+        "fingerprint": "99c23851dc25cdd4"
+      },
+      {
+        "received_ms": 1798797043219,
+        "receiver": "lab-webhook",
+        "status": "resolved",
+        "labels": {
+          "alertname": "ApplicationUnavailable",
+          "job": "rollout-drill",
+          "severity": "critical"
+        },
+        "annotations": {
+          "description": "Check Service endpoints, readiness and the client stream.",
+          "summary": "No successful responses for rollout-drill"
+        },
+        "startsAt": "2027-01-01T09:50:15.203Z",
+        "endsAt": "2027-01-01T09:50:41.203Z",
+        "fingerprint": "99c23851dc25cdd4"
+      },
+      {
+        "received_ms": 1798797154208,
+        "receiver": "lab-webhook",
+        "status": "firing",
+        "labels": {
+          "alertname": "HighErrorRate",
+          "job": "rollout-drill",
+          "severity": "warning"
+        },
+        "annotations": {
+          "description": "Check client status, timeouts and returned versions.",
+          "summary": "More than 1% failed responses for rollout-drill"
+        },
+        "startsAt": "2027-01-01T09:52:33.203Z",
+        "endsAt": "0001-01-01T00:00:00Z",
+        "fingerprint": "4ceceaf6e4a31225"
+      },
+      {
+        "received_ms": 1798797187215,
+        "receiver": "lab-webhook",
+        "status": "resolved",
+        "labels": {
+          "alertname": "HighErrorRate",
+          "job": "rollout-drill",
+          "severity": "warning"
+        },
+        "annotations": {
+          "description": "Check client status, timeouts and returned versions.",
+          "summary": "More than 1% failed responses for rollout-drill"
+        },
+        "startsAt": "2027-01-01T09:52:33.203Z",
+        "endsAt": "2027-01-01T09:53:07.203Z",
+        "fingerprint": "4ceceaf6e4a31225"
+      },
+      {
+        "received_ms": 1798797292207,
+        "receiver": "lab-webhook",
+        "status": "firing",
+        "labels": {
+          "alertname": "HighLatency",
+          "job": "rollout-drill",
+          "severity": "warning"
+        },
+        "annotations": {
+          "description": "Check latency, CPU, working sets and connection tracking.",
+          "summary": "Client p95 above 50 ms for rollout-drill"
+        },
+        "startsAt": "2027-01-01T09:54:51.203Z",
+        "endsAt": "0001-01-01T00:00:00Z",
+        "fingerprint": "a73f26f616c4a327"
+      },
+      {
+        "received_ms": 1798797331216,
+        "receiver": "lab-webhook",
+        "status": "resolved",
+        "labels": {
+          "alertname": "HighLatency",
+          "job": "rollout-drill",
+          "severity": "warning"
+        },
+        "annotations": {
+          "description": "Check latency, CPU, working sets and connection tracking.",
+          "summary": "Client p95 above 50 ms for rollout-drill"
+        },
+        "startsAt": "2027-01-01T09:54:51.203Z",
+        "endsAt": "2027-01-01T09:55:29.203Z",
+        "fingerprint": "a73f26f616c4a327"
+      }
+    ],
+    "prometheus_firing": [
+      {
+        "metric": {
+          "__name__": "ALERTS",
+          "alertname": "ApplicationUnavailable",
+          "alertstate": "firing",
+          "job": "rollout-drill",
+          "severity": "critical"
+        },
+        "values": [
+          [
+            1798797015.203,
+            "1"
+          ],
+          [
+            1798797017.203,
+            "1"
+          ],
+          [
+            1798797019.203,
+            "1"
+          ],
+          [
+            1798797021.203,
+            "1"
+          ],
+          [
+            1798797023.203,
+            "1"
+          ],
+          [
+            1798797025.203,
+            "1"
+          ],
+          [
+            1798797027.203,
+            "1"
+          ],
+          [
+            1798797029.203,
+            "1"
+          ],
+          [
+            1798797031.203,
+            "1"
+          ],
+          [
+            1798797033.203,
+            "1"
+          ],
+          [
+            1798797035.203,
+            "1"
+          ],
+          [
+            1798797037.203,
+            "1"
+          ],
+          [
+            1798797039.203,
+            "1"
+          ]
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "ALERTS",
+          "alertname": "HighErrorRate",
+          "alertstate": "firing",
+          "job": "rollout-drill",
+          "severity": "warning"
+        },
+        "values": [
+          [
+            1798797153.203,
+            "1"
+          ],
+          [
+            1798797155.203,
+            "1"
+          ],
+          [
+            1798797157.203,
+            "1"
+          ],
+          [
+            1798797159.203,
+            "1"
+          ],
+          [
+            1798797161.203,
+            "1"
+          ],
+          [
+            1798797163.203,
+            "1"
+          ],
+          [
+            1798797165.203,
+            "1"
+          ],
+          [
+            1798797167.203,
+            "1"
+          ],
+          [
+            1798797169.203,
+            "1"
+          ],
+          [
+            1798797171.203,
+            "1"
+          ],
+          [
+            1798797173.203,
+            "1"
+          ],
+          [
+            1798797175.203,
+            "1"
+          ],
+          [
+            1798797177.203,
+            "1"
+          ],
+          [
+            1798797179.203,
+            "1"
+          ],
+          [
+            1798797181.203,
+            "1"
+          ],
+          [
+            1798797183.203,
+            "1"
+          ],
+          [
+            1798797185.203,
+            "1"
+          ]
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "ALERTS",
+          "alertname": "HighLatency",
+          "alertstate": "firing",
+          "job": "rollout-drill",
+          "severity": "warning"
+        },
+        "values": [
+          [
+            1798797291.203,
+            "1"
+          ],
+          [
+            1798797293.203,
+            "1"
+          ],
+          [
+            1798797295.203,
+            "1"
+          ],
+          [
+            1798797297.203,
+            "1"
+          ],
+          [
+            1798797299.203,
+            "1"
+          ],
+          [
+            1798797301.203,
+            "1"
+          ],
+          [
+            1798797303.203,
+            "1"
+          ],
+          [
+            1798797305.203,
+            "1"
+          ],
+          [
+            1798797307.203,
+            "1"
+          ],
+          [
+            1798797309.203,
+            "1"
+          ],
+          [
+            1798797311.203,
+            "1"
+          ],
+          [
+            1798797313.203,
+            "1"
+          ],
+          [
+            1798797315.203,
+            "1"
+          ],
+          [
+            1798797317.203,
+            "1"
+          ],
+          [
+            1798797319.203,
+            "1"
+          ],
+          [
+            1798797321.203,
+            "1"
+          ],
+          [
+            1798797323.203,
+            "1"
+          ],
+          [
+            1798797325.203,
+            "1"
+          ],
+          [
+            1798797327.203,
+            "1"
+          ]
+        ]
+      }
+    ],
+    "status": "passed",
+    "results": [
+      {
+        "alert": "ApplicationUnavailable",
+        "severity": "critical",
+        "phase": "outage",
+        "firing_ms": 16780,
+        "recovery_ms": 3785,
+        "fingerprint": "99c23851dc25cdd4",
+        "firing_samples": 13
+      },
+      {
+        "alert": "HighErrorRate",
+        "severity": "warning",
+        "phase": "errors",
+        "firing_ms": 14774,
+        "recovery_ms": 7781,
+        "fingerprint": "4ceceaf6e4a31225",
+        "firing_samples": 17
+      },
+      {
+        "alert": "HighLatency",
+        "severity": "warning",
+        "phase": "latency",
+        "firing_ms": 12773,
+        "recovery_ms": 11782,
+        "fingerprint": "a73f26f616c4a327",
+        "firing_samples": 19
+      }
+    ],
+    "rule_samples": {
+      "rollout:requests:rate10s": {
+        "rollout": 300,
+        "rollout-drill": 300
+      },
+      "rollout:successes:rate10s": {
+        "rollout": 300,
+        "rollout-drill": 300
+      },
+      "rollout:errors:rate10s": {
+        "rollout": 300,
+        "rollout-drill": 300
+      },
+      "rollout:latency_seconds:p95": {
+        "rollout": 300,
+        "rollout-drill": 300
+      }
+    },
+    "drill_scrapes": 300,
+    "service_firing": 0
+  },
+  "delivery": [
+    {
+      "alert": "ApplicationUnavailable",
+      "counts": {
+        "503": 400
+      },
+      "p95_ms": 0.68,
+      "notify_ms": 16780,
+      "recovery_ms": 3785,
+      "after_firing_ms": 1011,
+      "after_resolved_ms": 2016
+    },
+    {
+      "alert": "HighErrorRate",
+      "counts": {
+        "200": 360,
+        "500": 40
+      },
+      "p95_ms": 0.807,
+      "notify_ms": 14774,
+      "recovery_ms": 7781,
+      "after_firing_ms": 1005,
+      "after_resolved_ms": 12
+    },
+    {
+      "alert": "HighLatency",
+      "counts": {
+        "200": 400
+      },
+      "p95_ms": 81.192,
+      "notify_ms": 12773,
+      "recovery_ms": 11782,
+      "after_firing_ms": 1004,
+      "after_resolved_ms": 2013
+    }
+  ],
+  "service": {
+    "seconds": 600,
+    "target_rps": 5000,
+    "clients": 10,
+    "overall": {
+      "requests": 3000001,
+      "errors": 0,
+      "versions": {
+        "v1": 374773,
+        "v2": 2625228
+      },
+      "duration_us": 600000000,
+      "rps": 5000.002,
+      "p50_us": 168,
+      "p95_us": 357,
+      "p99_us": 841
+    },
+    "max_gap_us": 3139,
+    "outside_window": 817,
+    "outside_errors": 0,
+    "cycles": {
+      "1": {
+        "requests": 600026,
+        "errors": 0,
+        "versions": {
+          "v1": 45505,
+          "v2": 554521
+        },
+        "duration_us": 120005264,
+        "rps": 4999.997,
+        "p50_us": 166,
+        "p95_us": 349,
+        "p99_us": 790
+      },
+      "2": {
+        "requests": 600000,
+        "errors": 0,
+        "versions": {
+          "v2": 520981,
+          "v1": 79019
+        },
+        "duration_us": 119999995,
+        "rps": 5000,
+        "p50_us": 168,
+        "p95_us": 355,
+        "p99_us": 821
+      },
+      "3": {
+        "requests": 600000,
+        "errors": 0,
+        "versions": {
+          "v2": 520129,
+          "v1": 79871
+        },
+        "duration_us": 120000237,
+        "rps": 4999.99,
+        "p50_us": 168,
+        "p95_us": 356,
+        "p99_us": 860
+      },
+      "4": {
+        "requests": 600004,
+        "errors": 0,
+        "versions": {
+          "v2": 510459,
+          "v1": 89545
+        },
+        "duration_us": 120000513,
+        "rps": 5000.012,
+        "p50_us": 169,
+        "p95_us": 368,
+        "p99_us": 898
+      },
+      "5": {
+        "requests": 599971,
+        "errors": 0,
+        "versions": {
+          "v2": 519138,
+          "v1": 80833
+        },
+        "duration_us": 119993991,
+        "rps": 5000.009,
+        "p50_us": 168,
+        "p95_us": 357,
+        "p99_us": 835
+      }
+    },
+    "phases": {
+      "reset": {
+        "count": 251226,
+        "rps": 4999.855,
+        "total_us": 50246656,
+        "p95_us": 542,
+        "versions": {
+          "v2": 88007,
+          "v1": 163219
+        }
+      },
+      "promote": {
+        "count": 191430,
+        "rps": 4999.666,
+        "total_us": 38288557,
+        "p95_us": 486,
+        "versions": {
+          "v1": 123787,
+          "v2": 67643
+        }
+      },
+      "drain": {
+        "count": 148202,
+        "rps": 5000.395,
+        "total_us": 29638056,
+        "p95_us": 625,
+        "versions": {
+          "v2": 148191,
+          "v1": 11
+        }
+      },
+      "v2": {
+        "count": 86802,
+        "rps": 5000.042,
+        "total_us": 17360253,
+        "p95_us": 348,
+        "versions": {
+          "v2": 86802
+        }
+      },
+      "rejected": {
+        "count": 1250725,
+        "rps": 4999.993,
+        "total_us": 250145362,
+        "p95_us": 317,
+        "versions": {
+          "v2": 1250725
+        }
+      },
+      "rollback": {
+        "count": 155661,
+        "rps": 5000.115,
+        "total_us": 31131487,
+        "p95_us": 535,
+        "versions": {
+          "v2": 155661
+        }
+      },
+      "restored": {
+        "count": 828199,
+        "rps": 5000.009,
+        "total_us": 165639486,
+        "p95_us": 306,
+        "versions": {
+          "v2": 828199
+        }
+      }
+    },
+    "min_per_second": 4996,
+    "max_per_second": 5004
+  },
+  "probes": 240,
+  "direct_http_503": 5,
+  "rollbacks": 5,
+  "node_summary": {
+    "samples": 61,
+    "duration_s": 599.993079,
+    "mean_cores": 1.29,
+    "peak_cores": 1.471,
+    "peak_mib": 4120.2,
+    "peak_entries": 159417
+  },
+  "monitoring": {
+    "panels": 17,
+    "targets": 38,
+    "scrapes": 300,
+    "max_scrape_gap_s": 2,
+    "histogram_ms": {
+      "p50_ms": 0.1707539354542008,
+      "p95_ms": 0.358227804502148,
+      "p99_ms": 0.8445110724454248
+    },
+    "live": [
+      {
+        "cycle": 1,
+        "rejected": 1,
+        "up": 1,
+        "clients": 10,
+        "rps": 4995.555555555556,
+        "errors": 0,
+        "v3": 0,
+        "p95_ms": 0.32689516129032237,
+        "cores": 1.2857,
+        "bytes": 4252196864,
+        "age": 1.0959999561309814
+      },
+      {
+        "cycle": 2,
+        "rejected": 1,
+        "up": 1,
+        "clients": 10,
+        "rps": 4995.555555555556,
+        "errors": 0,
+        "v3": 0,
+        "p95_ms": 0.32959183673469356,
+        "cores": 1.2935,
+        "bytes": 4287365120,
+        "age": 1.192000150680542
+      },
+      {
+        "cycle": 3,
+        "rejected": 1,
+        "up": 1,
+        "clients": 10,
+        "rps": 5013.333333333334,
+        "errors": 0,
+        "v3": 0,
+        "p95_ms": 0.3204461727384363,
+        "cores": 1.285,
+        "bytes": 4284190720,
+        "age": 0.24399995803833008
+      },
+      {
+        "cycle": 4,
+        "rejected": 1,
+        "up": 1,
+        "clients": 10,
+        "rps": 5011.555555555556,
+        "errors": 0,
+        "v3": 0,
+        "p95_ms": 0.33152880354505176,
+        "cores": 1.2266,
+        "bytes": 4290002944,
+        "age": 1.2090001106262207
+      },
+      {
+        "cycle": 5,
+        "rejected": 1,
+        "up": 1,
+        "clients": 10,
+        "rps": 4942.222222222223,
+        "errors": 0,
+        "v3": 0,
+        "p95_ms": 0.33180751173708906,
+        "cores": 1.3053,
+        "bytes": 4314558464,
+        "age": 1.3359999656677246
+      }
+    ]
+  }
+}
