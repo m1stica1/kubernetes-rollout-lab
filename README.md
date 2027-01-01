@@ -4,7 +4,7 @@
 
 What happens when a new Pod starts but fails its readiness probe? This AI-assisted learning lab rolls out three releases in a local kind cluster. An in-cluster client compares the failing Pod’s health response with the version clients receive through the Service.
 
-[Architecture](#architecture) · [Continuous load](#continuous-load) · [Monitoring](#prometheus-and-grafana) · [Alerts](#alertmanager) · [SLOs](#slos-and-error-budgets) · [Ten-minute soak](#ten-minute-soak-test) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
+[Architecture](#architecture) · [Continuous load](#continuous-load) · [Monitoring](#prometheus-and-grafana) · [Alerts](#alertmanager) · [SLOs](#slos-and-error-budgets) · [Auto rollback](#automatic-rollback) · [Ten-minute soak](#ten-minute-soak-test) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
 
 ## Architecture
 
@@ -17,7 +17,10 @@ flowchart LR
     S --> A["Ready v2 Pod"]
     S --> B["Ready v2 Pod"]
     C -.->|Direct GET /healthz| X["Unready v3 Pod · HTTP 503"]
-    R["Rollout script"] -->|Explicit rollback| D["Deployment"]
+    R["Rollout script"] -->|Restore v2| D["Deployment"]
+    X -.->|Release probes| P["Prometheus"]
+    P -->|CandidateFastBurn| W["Alertmanager webhook"]
+    W -->|Soak only| R
     D --> A
     D --> B
     D --> X
@@ -29,7 +32,8 @@ The [workload manifest](manifests/workload.yaml) gives the Deployment two replic
 
 - **Readiness.** Each [image](Dockerfile) contains a [release manifest](releases/). The [HTTP service](app.py) follows the health contract from [DevOps Release Lab](https://github.com/m1stica1/devops-release-lab). Version v3 deliberately returns HTTP 503 on `/healthz`. There is no liveness probe to restart it.
 - **Routing.** The client [requests `/version` through the ClusterIP Service](scripts/check_service.py) and [checks v3 directly](scripts/probe_candidate.py) by Pod IP. These paths answer different questions about availability and candidate health.
-- **Rollback.** Kubernetes reports the stalled rollout after a 45-second progress deadline. The [runner](scripts/rollout.sh) checks [Deployment status](scripts/check_state.py) and [Pod and EndpointSlice data](scripts/check_candidate.py) before explicitly running `kubectl rollout undo`. The Deployment controller does not initiate the rollback.
+- **Soak rollback.** [The controller](scripts/burn_rollback.py) requires a fresh candidate alert, matching live measurements and an unchanged deployment generation. The ten-minute test exercises this path five times.
+- **Standard rollback.** In the shorter check Kubernetes reports the stalled rollout after a 45-second progress deadline. The [runner](scripts/rollout.sh) checks [Deployment status](scripts/check_state.py) and [Pod and EndpointSlice data](scripts/check_candidate.py) before explicitly running `kubectl rollout undo`. The Deployment controller does not initiate the rollback.
 
 ## Continuous load
 
@@ -106,11 +110,19 @@ The [Prometheus rules](monitoring/manifests.yaml) check two windows per alert. F
 
 [SLI calculations and incident timing](docs/slo.md) · [Measured budgets and alerts](evidence/slo-53124421043.json) · [Grafana dashboard](monitoring/dashboards/slo.json) · [Recorded dashboard](evidence/slo-53124421043.png)
 
+## Automatic rollback
+
+[Soak #6](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53204892869) verified **five automatic v3 → v2 rollbacks** under continuous load. The runner waited for a live `CandidateFastBurn` webhook, confirmed burn above 14.4× in both 10 s and 60 s windows, then conditionally patched the current Deployment. The candidate probes received real HTTP 503 responses. Two ready v2 endpoints kept the Service available.
+
+Ten clients started **3,000,000 requests in 600 seconds** at 5000.000 requests/s with **zero errors**. All 498,680 requests during v3 rejection and rollback returned the expected v2 response. The time from webhook receipt to verified recovery was **6.884–7.496 s** across the five cycles.
+
+[Decision policy and timing](docs/automatic-rollback.md) · [Recorded events and burn histories](evidence/rollback-53204892869.json) · [Run the soak](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml)
+
 ## Ten-minute soak test
 
 The [soak workflow](.github/workflows/soak.yml) starts monitoring and the isolated alert drill. It keeps the same ten clients and the same ClusterIP for **600 seconds at a target of 5,000 requests/s**. It starts the measurement after both v1 endpoints are ready and all ten clients have made their first request. The regular rollout check still covers cold start.
 
-Each of five cycles has a 120-second budget. The runner promotes v1 to v2, waits for the old endpoints to drain, deploys unhealthy v3 and checks the progress deadline, Pod health and Service routing. It then rolls back explicitly, verifies that v3 is gone and keeps traffic flowing to v2 for the rest of the interval. Cycles 2–5 also include the rolling return to v1. A direct HTTP 503 from the v3 Pod is required. Any HTTP 503 through the Service fails the test.
+Each of five cycles has a 120-second budget. The runner promotes v1 to v2, waits for the old endpoints to drain, deploys unhealthy v3 and checks Pod health and Service routing. The runner waits for the [burn alert](docs/automatic-rollback.md), restores the recorded v2 image, verifies that v3 is gone and keeps traffic flowing to v2 for the rest of the interval. Cycles 2–5 also include the rolling return to v1. A direct HTTP 503 from the v3 Pod is required. Any HTTP 503 through the Service fails the test.
 
 The [streaming analyzer](scripts/analyze_soak.py) orders each client's requests by start sequence, then merges all ten sources using their shared Linux monotonic clock. It verifies all 39 phases, including four returns to v1. The ten-minute report covers starts in the half-open interval `[start, start + 600 s)`. Requests outside that interval still undergo response checks. The clients allow 750 seconds for coordination and shutdown. A missing sequence, unexpected version, timeout, request gap over 250 ms or rate below 95% of the target fails the check. The rate threshold applies to each phase and the complete window, both per client and in aggregate. The CSV shows the observed rate for each individual second.
 
@@ -137,7 +149,7 @@ The node sampler recorded 61 observations. Mean CPU usage was 1.245 cores and th
 
 Select **Run workflow** in [Actions → Kubernetes soak test](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml). Changes to the runner, workload, monitoring stack or workflow on `soak/**` branches also trigger this test. For a local run, use `bash scripts/rollout.sh --soak` on a Linux host sharing a monotonic clock with the kind node.
 
-GitHub retains four artifacts for 14 days. `soak-results` contains the summary, one-second counts, measurement start and rollout log. When the node exposes a private cgroup v2 namespace, `resources.csv` includes ten-second CPU averages, memory including cache and connection tracking counts for the whole node, including the control plane and clients. The three `soak-clients-*` archives hold all ten raw request logs. Unpack all four into the same empty directory and replay at the tested commit.
+GitHub retains four artifacts for 14 days. `soak-results` contains the summary, one-second counts, measurement start, [automatic rollback evidence](docs/automatic-rollback.md#reproduce) and rollout log. When the node exposes a private cgroup v2 namespace, `resources.csv` includes ten-second CPU averages, memory including cache and connection tracking counts for the whole node, including the control plane and clients. The three `soak-clients-*` archives hold all ten raw request logs. Unpack all four into the same empty directory and replay at the tested commit.
 
 ```bash
 cp artifacts/soak/soak.json artifacts/soak/original.json
@@ -170,7 +182,7 @@ bash scripts/rollout.sh
 
 The runner creates a uniquely named [single-node cluster](manifests/kind.yaml), uses a dedicated kubeconfig and loads three locally built images. The API binds to loopback. The app is accessible inside the cluster through a ClusterIP Service. No cloud account or external load balancer is required.
 
-The v3 progress-deadline error is expected. Look for the final `PASS` line and exit code `0`. By default the runner removes its cluster, image tags and temporary kubeconfig at exit.
+The standard run expects a v3 progress-deadline error. The soak uses the burn alert instead. Look for the final `PASS` line and exit code `0`. By default the runner removes its cluster, image tags and temporary kubeconfig at exit.
 
 The runner saves a summary and the request stream in `artifacts/<cluster-name>/`. To choose a new output directory, set `LOAD_DIR` before running the script. To replay a downloaded artifact, use the code at the tested commit and unpack the files into the repository root.
 

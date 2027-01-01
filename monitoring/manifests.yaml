@@ -67,7 +67,7 @@ data:
       scrape_interval: 2s
       scrape_timeout: 1s
       evaluation_interval: 2s
-    rule_files: ["/etc/prometheus/alerts.yml", "/etc/prometheus/slo.yml"]
+    rule_files: ["/etc/prometheus/alerts.yml", "/etc/prometheus/slo.yml", "/etc/prometheus/candidate.yml"]
     alerting:
       alertmanagers:
         - static_configs:
@@ -79,6 +79,38 @@ data:
       - job_name: rollout-drill
         static_configs:
           - targets: ["alert-drill:9101"]
+  candidate.yml: |
+    groups:
+      - name: release-probes
+        rules:
+          # A dedicated stream probes the Service between candidate intervals.
+          # Its counters never enter the measured client SLIs or the isolated drill.
+          - record: rollout:release_burn_rate
+            labels: {window: "10s"}
+            expr: |
+              round(1000 * sum by (job) (rate(rollout_release_probes_total{job="rollout",result="error"}[10s]))
+                / (sum by (job) (rate(rollout_release_probes_total{job="rollout"}[10s])) > 0),
+                0.000001)
+          - record: rollout:release_burn_rate
+            labels: {window: "60s"}
+            expr: |
+              round(1000 * sum by (job) (rate(rollout_release_probes_total{job="rollout",result="error"}[60s]))
+                / (sum by (job) (rate(rollout_release_probes_total{job="rollout"}[60s])) > 0),
+                0.000001)
+          - alert: CandidateFastBurn
+            expr: |
+              max by (job, cycle) (rollout_release_active{job="rollout",cycle=~"[1-5]"} == 1)
+              and on (job) (up{job="rollout"} == 1)
+              and on (job) (time() - rollout_slo_start_seconds{job="rollout"} >= 60)
+              and on (job) (min by (job) (count_over_time(rollout_release_probes_total{job="rollout"}[60s])) >= 28)
+              and on (job) ((time() - rollout_release_last_timestamp_seconds{job="rollout"} >= 0) < 5)
+              and on (job) (rollout_release_v3_failures{job="rollout"} >= 5)
+              and on (job) (rollout:release_burn_rate{job="rollout",window="10s"} > 14.4)
+              and on (job) (rollout:release_burn_rate{job="rollout",window="60s"} > 14.4)
+            for: 4s
+            labels: {severity: critical, scope: candidate}
+            annotations:
+              summary: "Candidate v3 exceeded 14.4x burn in both windows during cycle {{ $labels.cycle }}"
   slo.yml: |
     groups:
       - name: service-level-objectives

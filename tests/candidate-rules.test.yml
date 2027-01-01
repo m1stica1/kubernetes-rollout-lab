@@ -1,0 +1,134 @@
+# Test the candidate.yml key mounted in prometheus-config.
+rule_files: [candidate.yml]
+evaluation_interval: 2s
+tests:
+  - name: the first 60 seconds warm up before the four-second hold and disarming clears the alert
+    interval: 2s
+    input_series:
+      - {series: 'up{job="rollout"}', values: '1x50'}
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x50'}
+      - {series: 'rollout_release_active{job="rollout",instance="exporter:9100",cycle="1"}', values: '1x32 stale'}
+      - {series: 'rollout_release_last_timestamp_seconds{job="rollout"}', values: '0+2x50'}
+      - {series: 'rollout_release_v3_failures{job="rollout"}', values: '0+10x30 300x10'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="ok"}', values: '0x30 10+10x10'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="error"}', values: '0+10x30 300x10'}
+    alert_rule_test:
+      - {eval_time: 58s, alertname: CandidateFastBurn, exp_alerts: []}
+      - {eval_time: 62s, alertname: CandidateFastBurn, exp_alerts: []}
+      - eval_time: 64s
+        alertname: CandidateFastBurn
+        exp_alerts:
+          - exp_labels: {job: rollout, cycle: "1", severity: critical, scope: candidate}
+            exp_annotations: {summary: "Candidate v3 exceeded 14.4x burn in both windows during cycle 1"}
+      - {eval_time: 66s, alertname: CandidateFastBurn, exp_alerts: []}
+
+  - name: the active cycle fires only on verified failures and recovers when short burn drops
+    interval: 2s
+    input_series:
+      - {series: 'up{job="rollout"}', values: '1x50'}
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x50'}
+      - {series: 'rollout_release_active{job="rollout",instance="exporter:9100",cycle="4"}', values: '0x30 1x17'}
+      - {series: 'rollout_release_last_timestamp_seconds{job="rollout"}', values: '0+2x50'}
+      - {series: 'rollout_release_v3_failures{job="rollout"}', values: '0x30 10+10x6 70x10'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="ok"}', values: '0+10x30 300x7 310+10x10'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="error"}', values: '0x30 10+10x6 70x10'}
+    alert_rule_test:
+      - {eval_time: 64s, alertname: CandidateFastBurn, exp_alerts: []}
+      - eval_time: 66s
+        alertname: CandidateFastBurn
+        exp_alerts:
+          - exp_labels: {job: rollout, cycle: "4", severity: critical, scope: candidate}
+            exp_annotations: {summary: "Candidate v3 exceeded 14.4x burn in both windows during cycle 4"}
+      - {eval_time: 84s, alertname: CandidateFastBurn, exp_alerts: []}
+
+  - name: a short spike burns above 14.4x in only the short window
+    interval: 2s
+    input_series:
+      - {series: 'up{job="rollout"}', values: '1x50'}
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x50'}
+      - {series: 'rollout_release_active{job="rollout",instance="exporter:9100",cycle="1"}', values: '1x50'}
+      - {series: 'rollout_release_last_timestamp_seconds{job="rollout"}', values: '0+2x50'}
+      - {series: 'rollout_release_v3_failures{job="rollout"}', values: '0x30 5x10'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="ok"}', values: '0+20x30 615+20x10'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="error"}', values: '0x30 5x10'}
+    promql_expr_test:
+      - {expr: 'count(rollout:release_burn_rate > 14.4)', eval_time: 66s, exp_samples: [{labels: '{}', value: 1}]}
+      - {expr: 'ALERTS', eval_time: 66s, exp_samples: []}
+
+  - name: healthy probes do not fire
+    interval: 2s
+    input_series:
+      - {series: 'up{job="rollout"}', values: '1x50'}
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x50'}
+      - {series: 'rollout_release_active{job="rollout",instance="exporter:9100",cycle="1"}', values: '1x50'}
+      - {series: 'rollout_release_last_timestamp_seconds{job="rollout"}', values: '0+2x50'}
+      - {series: 'rollout_release_v3_failures{job="rollout"}', values: '0x40'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="ok"}', values: '0+10x40'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="error"}', values: '0x40'}
+    promql_expr_test:
+      - {expr: 'ALERTS', eval_time: 68s, exp_samples: []}
+
+  - name: old probe data cannot trigger rollback
+    interval: 2s
+    input_series:
+      - {series: 'up{job="rollout"}', values: '1x50'}
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x50'}
+      - {series: 'rollout_release_active{job="rollout",instance="exporter:9100",cycle="1"}', values: '1x50'}
+      - {series: 'rollout_release_last_timestamp_seconds{job="rollout"}', values: '0+2x27 54x13'}
+      - {series: 'rollout_release_v3_failures{job="rollout"}', values: '0+10x50'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="ok"}', values: '0x50'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="error"}', values: '0+10x50'}
+    promql_expr_test:
+      - {expr: 'ALERTS', eval_time: 68s, exp_samples: []}
+
+  - name: transport errors without five confirmed v3 failures cannot trigger rollback
+    interval: 2s
+    input_series:
+      - {series: 'up{job="rollout"}', values: '1x50'}
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x50'}
+      - {series: 'rollout_release_active{job="rollout",instance="exporter:9100",cycle="1"}', values: '1x50'}
+      - {series: 'rollout_release_last_timestamp_seconds{job="rollout"}', values: '0+2x50'}
+      - {series: 'rollout_release_v3_failures{job="rollout"}', values: '4x40'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="ok"}', values: '0x50'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="error"}', values: '0+10x50'}
+    promql_expr_test:
+      - {expr: 'ALERTS', eval_time: 68s, exp_samples: []}
+
+  - name: a failed scrape target cannot trigger rollback
+    interval: 2s
+    input_series:
+      - {series: 'up{job="rollout"}', values: '0x40'}
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x50'}
+      - {series: 'rollout_release_active{job="rollout",instance="exporter:9100",cycle="1"}', values: '1x50'}
+      - {series: 'rollout_release_last_timestamp_seconds{job="rollout"}', values: '0+2x50'}
+      - {series: 'rollout_release_v3_failures{job="rollout"}', values: '0+10x50'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="ok"}', values: '0x50'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="error"}', values: '0+10x50'}
+    promql_expr_test:
+      - {expr: 'ALERTS', eval_time: 68s, exp_samples: []}
+
+  - name: an inactive candidate blocks a still elevated burn rate
+    interval: 2s
+    input_series:
+      - {series: 'up{job="rollout"}', values: '1x50'}
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x50'}
+      - {series: 'rollout_release_active{job="rollout",instance="exporter:9100",cycle="1"}', values: '0x40'}
+      - {series: 'rollout_release_last_timestamp_seconds{job="rollout"}', values: '0+2x50'}
+      - {series: 'rollout_release_v3_failures{job="rollout"}', values: '0+10x50'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="ok"}', values: '0x50'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="error"}', values: '0+10x50'}
+    promql_expr_test:
+      - {expr: 'ALERTS', eval_time: 68s, exp_samples: []}
+
+  - name: incomplete probe history cannot trigger rollback
+    interval: 2s
+    input_series:
+      - {series: 'up{job="rollout"}', values: '1x50'}
+      - {series: 'rollout_slo_start_seconds{job="rollout"}', values: '0x50'}
+      - {series: 'rollout_release_active{job="rollout",instance="exporter:9100",cycle="1"}', values: '1x50'}
+      - {series: 'rollout_release_last_timestamp_seconds{job="rollout"}', values: '0+2x50'}
+      - {series: 'rollout_release_v3_failures{job="rollout"}', values: '0+10x50'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="ok"}', values: '_x25 0x15'}
+      - {series: 'rollout_release_probes_total{job="rollout",result="error"}', values: '_x25 0+10x15'}
+    promql_expr_test:
+      - {expr: 'ALERTS', eval_time: 68s, exp_samples: []}

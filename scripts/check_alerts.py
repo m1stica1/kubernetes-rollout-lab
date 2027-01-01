@@ -78,6 +78,13 @@ def verify(api, folder):
     phases = rows("drill.jsonl")
     events = rows("notifications.jsonl")
     history = api.prom('ALERTS{alertstate="firing"}[600s]', time=end)
+    # CandidateFastBurn is independently matched to its probes, Deployment and patch.
+    def candidate(labels):
+        return (labels.get("alertname") == "CandidateFastBurn" and
+                labels.get("scope") == "candidate" and labels.get("job") == "rollout")
+
+    events = [e for e in events if not candidate(e["labels"])]
+    history = [s for s in history if not candidate(s["metric"])]
     data = {"start_ms": origin, "duration_s": 600, "drill": phases, "notifications": events,
             "prometheus_firing": history}
     path = folder / "alerts.json"
