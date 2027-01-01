@@ -143,14 +143,27 @@ def mesh_headers(head):
     protocol, number, *_ = status.split()
     if protocol != b"HTTP/1.1" or len(number) != 3 or not number.isdigit():
         raise ValueError("Invalid HTTP/1.1 status")
-    headers = parse_headers(BytesIO(fields))
-    reusable = "close" not in headers.get("Connection", "").lower()
-    if "Transfer-Encoding" in headers:
-        if headers.get("Transfer-Encoding").lower() != "chunked" or "Content-Length" in headers:
+    # Ignore per-request Envoy metadata while checking framing strictly.
+    lengths = []
+    encoding = []
+    reusable = True
+    for field in fields.split(b"\r\n"):
+        name, sep, value = field.partition(b":")
+        if not sep:
+            raise ValueError("Malformed header")
+        name = name.lower()
+        if name == b"content-length":
+            lengths.append(value.strip())
+        elif name == b"transfer-encoding":
+            encoding.append(value.strip().lower())
+        elif name == b"connection" and b"close" in value.lower():
+            reusable = False
+    if encoding:
+        if encoding != [b"chunked"] or lengths:
             raise ValueError("Invalid transfer encoding")
         return int(number), None, reusable
-    length, = headers.get_all("Content-Length", [])
-    if not length.isdecimal() or not 0 <= int(length) <= 4096:
+    length, = lengths
+    if not length.isdigit() or not 0 <= int(length) <= 4096:
         raise ValueError("Invalid length")
     return int(number), int(length), reusable
 

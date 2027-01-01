@@ -5,12 +5,13 @@ from functools import lru_cache
 from email.utils import formatdate
 from io import BytesIO
 import json
+import selectors
 import signal
 import socket
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Event
 
 
 class LabHTTPServer(ThreadingHTTPServer):
@@ -58,6 +59,83 @@ class LabHTTPServer(ThreadingHTTPServer):
         self.workers.shutdown()
 
 
+class MeshHTTPServer(ThreadingHTTPServer):
+    """Serve the mesh's short, bodyless GETs on one event loop per replica."""
+    request_queue_size = 512
+
+    def __init__(self, address, handler, serving, health):
+        super().__init__(address, handler)
+        self.stopped = Event()
+        self.routes = {b"/": health, b"/healthz": health, b"/version": serving, b"/readyz": serving}
+
+    @staticmethod
+    @lru_cache(maxsize=12)
+    def reply(code, body, second):
+        date = formatdate(second, usegmt=True)
+        return (f"HTTP/1.1 {code} {BaseHTTPRequestHandler.responses[code][0]}\r\n"
+                f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+                f"Cache-Control: no-store\r\nDate: {date}\r\n\r\n").encode() + body
+
+    def shutdown(self):
+        self.stopped.set()
+
+    def serve_forever(self, poll_interval=0.25):
+        # The proxy pools connections. An idle upstream connection must not
+        # reserve a thread or make a busy replica wait for another request.
+        self.socket.setblocking(False)
+        pool = selectors.DefaultSelector()
+        pool.register(self.socket, selectors.EVENT_READ)
+        try:
+            while not self.stopped.is_set():
+                for key, _ in pool.select(poll_interval):
+                    sock = key.fileobj
+                    if sock is self.socket:
+                        conn, _ = sock.accept()
+                        conn.setblocking(False)
+                        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        pool.register(conn, selectors.EVENT_READ, b"")
+                        continue
+                    try:
+                        data = sock.recv(16384)
+                        if data and self.respond(pool, sock, key.data + data):
+                            continue
+                    except OSError:
+                        pass
+                    pool.unregister(sock)
+                    sock.close()
+        finally:
+            for key in list(pool.get_map().values()):
+                if key.fileobj is not self.socket:
+                    key.fileobj.close()
+            pool.close()
+
+    def respond(self, pool, sock, data):
+        while data:
+            head, sep, data = data.partition(b"\r\n\r\n")
+            if len(head) > 16384:
+                return False
+            if not sep:
+                pool.modify(sock, selectors.EVENT_READ, head)
+                return True
+            request, _, headers = head.partition(b"\r\n")
+            parts = request.split()
+            if len(parts) != 3 or parts[0] != b"GET" or parts[2] != b"HTTP/1.1":
+                return False
+            fields = headers.lower()
+            if b"transfer-encoding:" in fields or b"content-length:" in fields:
+                for line in fields.split(b"\r\n"):
+                    if line.startswith(b"transfer-encoding:") or (
+                            line.startswith(b"content-length:") and line.split(b":", 1)[1].strip() != b"0"):
+                        return False
+            code, body = self.routes.get(parts[1], (404, b'{"error":"not found"}'))
+            sock.sendall(self.reply(code, body, int(time.time())))
+            if b"connection: close" in fields:
+                return False
+        if pool.get_key(sock).data:
+            pool.modify(sock, selectors.EVENT_READ, b"")
+        return True
+
+
 def load_release(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("version"), str) or not data["version"]:
@@ -90,12 +168,6 @@ def make_server(host, port, manifest, *, mesh=False):
         wbufsize = 4096
 
         def do_GET(self):
-            if mesh and self.path == "/version" and not self.close_connection:
-                self.wfile.write(version_reply(int(time.time())))
-                return
-            if mesh and self.path in ("/readyz", "/version"):
-                self.reply(*serving)
-                return
             if self.path not in ("/", "/healthz", "/version"):
                 self.reply(404, b'{"error":"not found"}')
                 return
@@ -113,22 +185,7 @@ def make_server(host, port, manifest, *, mesh=False):
             pass
 
     if mesh:
-        # Envoy pools HTTP/1.1 connections. Each active upstream socket
-        # needs its own handler so idle keep-alives never block new requests.
-        # These immutable GET replies do not depend on per-request Envoy
-        # headers. Cache rendering while still parsing each HTTP request.
-        @lru_cache(maxsize=4)
-        def version_reply(second):
-            code, payload = serving
-            return (f"HTTP/1.1 {code} {Handler.responses[code][0]}\r\n"
-                    f"Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n"
-                    f"Cache-Control: no-store\r\nDate: {formatdate(second, usegmt=True)}\r\n\r\n"
-                    ).encode() + payload
-
-        class MeshHTTPServer(ThreadingHTTPServer):
-            request_queue_size = 1024
-
-        return MeshHTTPServer((host, port), Handler)
+        return MeshHTTPServer((host, port), Handler, serving, (status, body))
 
     class BufferedHandler(Handler):
         def setup(self):

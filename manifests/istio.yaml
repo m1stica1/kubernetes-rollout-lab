@@ -70,3 +70,17 @@ spec:
     tls: {mode: ISTIO_MUTUAL}
     connectionPool:
       http: {h2UpgradePolicy: UPGRADE}
+---
+# The lab checks the destination's authenticated identity and response code.
+# Avoid collecting the same HTTP metrics again in the ten client proxies.
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata: {name: load-client-metrics, namespace: rollout-lab}
+spec:
+  selector:
+    matchLabels: {app: rollout-lab-client}
+  metrics:
+    - providers: [{name: prometheus}]
+      overrides:
+        - match: {metric: ALL_METRICS, mode: CLIENT}
+          disabled: true
