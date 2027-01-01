@@ -22,6 +22,7 @@ FIRST_PORT = 4096
 PORT_COUNT = 50_000
 SERVICE = "demo.rollout-lab.svc.cluster.local"
 REQUEST = (f"GET /version HTTP/1.0\r\nHost: {SERVICE}:8080\r\nConnection: close\r\n\r\n").encode()
+MESH_REQUEST = (f"GET /version HTTP/1.1\r\nHost: {SERVICE}:8080\r\n\r\n").encode()
 
 
 @lru_cache(maxsize=16)
@@ -75,16 +76,21 @@ class Exchange:
     """One HTTP/1.0 connection. A writable socket finishes connect and sends
     the request. A readable socket accumulates the response through EOF.
     """
+    mesh = False
+    reusable = False
+
     def __init__(self, seq, phase, sent):
         self.seq = seq
         self.phase = phase
         self.sent = sent
-        self.outgoing = REQUEST
+        self.request = MESH_REQUEST if self.mesh else REQUEST
+        self.outgoing = self.request
         self.reply = bytearray()
 
     def connect(self, sock, address):
         sock.setblocking(False)
-        sock.bind(("0.0.0.0", source_port(self.seq)))
+        if not self.mesh:
+            sock.bind(("0.0.0.0", source_port(self.seq)))
         try:
             sock.connect(address)
         except BlockingIOError:
@@ -93,7 +99,7 @@ class Exchange:
     def advance(self, sock):
         try:
             if self.outgoing:
-                if len(self.outgoing) == len(REQUEST):
+                if len(self.outgoing) == len(self.request):
                     error = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
                     if error:
                         raise OSError(error, "Service connection failed")
@@ -106,6 +112,12 @@ class Exchange:
                 self.reply.extend(chunk)
                 if len(self.reply) > 16384 + 4 + 4096:
                     return 0, "unknown", "invalid"
+                if self.mesh:
+                    result = self.read_frame()
+                    if result is not None:
+                        return result
+            if self.mesh:
+                return 0, "unknown", "transport"
             return parse_response(bytes(self.reply))
         except BlockingIOError:
             return None
@@ -119,6 +131,84 @@ class Exchange:
             return 0, "unknown", "timeout"
         except OSError:
             return 0, "unknown", "transport"
+
+
+@lru_cache(maxsize=128)
+def mesh_headers(head):
+    # One in-flight request per stream. Require an unambiguous end-of-message.
+    status, _, fields = head.partition(b"\r\n")
+    protocol, number, *_ = status.split()
+    if protocol != b"HTTP/1.1" or len(number) != 3 or not number.isdigit():
+        raise ValueError("Invalid HTTP/1.1 status")
+    headers = parse_headers(BytesIO(fields))
+    reusable = "close" not in headers.get("Connection", "").lower()
+    if "Transfer-Encoding" in headers:
+        if headers.get("Transfer-Encoding").lower() != "chunked" or "Content-Length" in headers:
+            raise ValueError("Invalid transfer encoding")
+        return int(number), None, reusable
+    length, = headers.get_all("Content-Length", [])
+    if not length.isdecimal() or not 0 <= int(length) <= 4096:
+        raise ValueError("Invalid length")
+    return int(number), int(length), reusable
+
+
+def unchunk(body):
+    """Return None while waiting for the rest of a chunked body."""
+    data = bytearray()
+    while True:
+        line, sep, body = body.partition(b"\r\n")
+        if not sep:
+            return None
+        length = int(line.partition(b";")[0], 16)
+        if not 0 <= length <= 4096 - len(data):
+            raise ValueError("Invalid chunk length")
+        if len(body) < length + 2:
+            return None
+        if body[length:length+2] != b"\r\n":
+            raise ValueError("Missing chunk delimiter")
+        if not length:
+            if len(body) != 2:
+                raise ValueError("Unexpected trailing bytes")
+            return bytes(data)
+        data.extend(body[:length])
+        body = body[length+2:]
+
+
+class MeshExchange(Exchange):
+    """Complete each HTTP/1.1 request at its frame boundary, without waiting for EOF."""
+    mesh = True
+
+    def read_frame(self):
+        head, sep, body = bytes(self.reply).partition(b"\r\n\r\n")
+        if not sep:
+            return None
+        try:
+            if len(head) > 16384:
+                raise ValueError("Oversized headers")
+            code, length, reusable = mesh_headers(head)
+            if length is None:
+                body = unchunk(body)
+                if body is None:
+                    return None
+            elif len(body) < length:
+                return None
+            elif len(body) != length:
+                raise ValueError("Unexpected trailing bytes")
+            self.reusable = reusable
+            return classify(code, body)
+        except (ValueError, HTTPException):
+            return 0, "unknown", "invalid"
+
+
+def take_idle(pool):
+    # A closed idle stream can be discarded *before* starting a request.
+    # Any later disconnect is counted as a failed attempt and never retried.
+    while pool:
+        sock = pool.pop()
+        if not select.select([sock], [], [], 0)[0]:
+            return sock
+        sock.close()
+    return None
 
 
 class RequestLog:
@@ -158,11 +248,13 @@ def await_start(control, ready):
         raise RuntimeError("Missing startup signal")
 
 
-def run(max_seconds=MAX_SECONDS):
+def run(max_seconds=MAX_SECONDS, *, mesh=False):
     address = (socket.gethostbyname(SERVICE), 8080)
     await_start(sys.stdin, sys.stderr)
     emit = RequestLog(sys.stdout).emit
     pending = {}  # Insertion order is also timeout order.
+    idle = []
+    exchange = MeshExchange if mesh else Exchange
     reading, writing = set(), set()
     count = 0
     phase = "startup"
@@ -174,9 +266,12 @@ def run(max_seconds=MAX_SECONDS):
         item = pending.pop(sock)
         reading.discard(sock)
         writing.discard(sock)
-        sock.close()
         elapsed = time.monotonic_ns() - item.sent
         code, version, outcome = result if elapsed < TIMEOUT_NS else (0, "unknown", "timeout")
+        if item.reusable and outcome == "ok" and len(idle) < 16:
+            idle.append(sock)
+        else:
+            sock.close()
         emit(event="request", seq=item.seq, phase=item.phase, us=(item.sent - start) // 1000,
              elapsed_us=elapsed // 1000, http=code, version=version, outcome=outcome)
 
@@ -198,11 +293,13 @@ def run(max_seconds=MAX_SECONDS):
                 if len(pending) >= MAX_IN_FLIGHT:
                     raise RuntimeError("The load client cannot sustain the request rate")
                 sent = time.monotonic_ns()
-                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                item = pending[sock] = Exchange(count, phase, sent)
+                reuse = take_idle(idle) if idle else None
+                sock = reuse or socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                item = pending[sock] = exchange(count, phase, sent)
                 count += 1
                 try:
-                    item.connect(sock, address)
+                    if reuse is None:
+                        item.connect(sock, address)
                     writing.add(sock)
                 except OSError:
                     finish(sock, (0, "unknown", "transport"))
@@ -230,9 +327,11 @@ def run(max_seconds=MAX_SECONDS):
     finally:
         for sock in pending:
             sock.close()
+        for sock in idle:
+            sock.close()
     emit(event="end", count=count)
 
 
 if __name__ == "__main__":
     # Allow for setup, acknowledged phase changes and shutdown around a 600 s window.
-    run(750 if sys.argv[1:] == ["--soak"] else MAX_SECONDS)
+    run(750 if "--soak" in sys.argv[1:] else MAX_SECONDS, mesh="--mesh" in sys.argv[1:])

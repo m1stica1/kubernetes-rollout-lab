@@ -35,11 +35,15 @@ def phases(cycles=CYCLES):
 
 
 EXPECTED = phases()
+# Only the mesh drill exposes a ready v3 /version while /healthz fails.
+MESH_EXPECTED = {name: EXPECTED[name] for name in
+                 ("startup", "1-promote", "1-v2", "1-rejected", "1-restored")}
+MESH_EXPECTED["1-rejected"] = ("v2", "v3")
 
 
-def valid(row, phase):
+def valid(row, phase, expected=EXPECTED):
     return (row["http"] == 200 and row["outcome"] == "ok" and
-            row["version"] in EXPECTED[phase] and 0 <= row["elapsed_us"] < SECOND)
+            row["version"] in expected[phase] and 0 <= row["elapsed_us"] < SECOND)
 
 
 def ordered_requests(lines):
@@ -160,7 +164,7 @@ class Stats:
         return result
 
 
-def replay(folder, names=None, windows=()):
+def replay(folder, names=None, windows=(), *, expected=EXPECTED):
     """Replay the requested phases and any ordered (phase, start_us, end_us) windows."""
     read_rows = client_rows if names is None else partial(client_rows, names=names)
     if names is None:
@@ -198,7 +202,7 @@ def replay(folder, names=None, windows=()):
     for t, client, row in heapq.merge(*streams):
         index = min(len(names)-1, max(0, bisect_right(edges, t) - 1))
         name = names[index]
-        ok = valid(row, name)
+        ok = valid(row, name, expected)
         if not ok and len(examples) < 10:
             examples.append(dict(client=client, expected_phase=name, **row))
         if not start <= t < end:

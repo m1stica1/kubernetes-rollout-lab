@@ -8,9 +8,9 @@ import sys
 import time
 
 if __package__:
-    from .analyze_soak import CLIENTS, EXPECTED, SECOND, SECONDS, valid
+    from .analyze_soak import CLIENTS, EXPECTED, MESH_EXPECTED, SECOND, SECONDS, valid
 else:
-    from analyze_soak import CLIENTS, EXPECTED, SECOND, SECONDS, valid
+    from analyze_soak import CLIENTS, EXPECTED, MESH_EXPECTED, SECOND, SECONDS, valid
 
 BUCKETS_US = (50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 600, 700, 800,
               900, 1000, 1200, 1500, 2000, 3000, 5000, 10000, 25000, 50000,
@@ -47,7 +47,8 @@ def latest(path):
 
 
 class Metrics:
-    def __init__(self):
+    def __init__(self, *, mesh=False):
+        self.expected = MESH_EXPECTED if mesh else EXPECTED
         self.origins = {}
         self.finished = set()
         self.started = set()
@@ -69,7 +70,7 @@ class Metrics:
             t = self.origins[client] + row["us"]
             if start <= t < start + SECONDS * SECOND:
                 self.started.add(client)
-                result = "ok" if valid(row, row["phase"]) else "error"
+                result = "ok" if valid(row, row["phase"], self.expected) else "error"
                 self.counts[row["version"], result] += 1
                 self.hist[bisect_left(BUCKETS_US, row["elapsed_us"])] += 1
                 self.duration_us += row["elapsed_us"]
@@ -105,8 +106,8 @@ class Metrics:
         return "\n".join(lines) + "\n"
 
 
-def stream(folder, capacity, stop):
-    metrics = Metrics()
+def stream(folder, capacity, stop, *, mesh=False):
+    metrics = Metrics(mesh=mesh)
     clients = {}
     window = folder / "window-us.txt"
     start = None
@@ -143,4 +144,6 @@ def stream(folder, capacity, stop):
 
 
 if __name__ == "__main__":
-    stream(Path(sys.argv[1]), int(sys.argv[2]), Path(sys.argv[3]))
+    if len(sys.argv) < 4 or sys.argv[4:] not in ([], ["--mesh"]):
+        raise SystemExit("Usage: live_metrics.py FOLDER CAPACITY STOP_FILE [--mesh]")
+    stream(Path(sys.argv[1]), int(sys.argv[2]), Path(sys.argv[3]), mesh=bool(sys.argv[4:]))

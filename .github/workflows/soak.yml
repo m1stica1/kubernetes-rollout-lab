@@ -6,11 +6,11 @@ on:
       scenario:
         description: Release strategy
         type: choice
-        options: [deployment, canary]
+        options: [deployment, canary, istio]
         default: deployment
         required: true
   push:
-    branches: ['soak/**', 'canary/**']
+    branches: ['soak/**', 'canary/**', 'istio/**']
     paths:
       - '.github/workflows/soak.yml'
       - 'scripts/**'
@@ -58,7 +58,7 @@ jobs:
         shell: bash
         env:
           LOAD_DIR: ${{ runner.temp }}/soak
-          SCENARIO: ${{ inputs.scenario || (startsWith(github.ref, 'refs/heads/canary/') && 'canary' || 'deployment') }}
+          SCENARIO: ${{ inputs.scenario || (startsWith(github.ref, 'refs/heads/istio/') && 'istio' || '') || (startsWith(github.ref, 'refs/heads/canary/') && 'canary' || 'deployment') }}
           CAPTURE_GRAFANA: "1"
         run: |
           set -euo pipefail
@@ -66,10 +66,15 @@ jobs:
           case "$SCENARIO" in
             deployment) mode=--soak ;;
             canary) mode=--canary ;;
+            istio) mode=--istio ;;
             *) exit 2 ;;
           esac
           KEEP_CLUSTER=0 bash scripts/rollout.sh "$mode" 2>&1 | tee "$LOAD_DIR/rollout.log"
-          if [[ $mode == --canary ]]; then
+          if [[ $mode == --istio ]]; then
+            grep -q '^PASS: Istio verified' "$LOAD_DIR/rollout.log"
+            test -s "$LOAD_DIR/traffic.json"
+            test -s "$LOAD_DIR/mesh-report.json"
+          elif [[ $mode == --canary ]]; then
             grep -q '^PASS: Argo verified' "$LOAD_DIR/rollout.log"
             test -s "$LOAD_DIR/traffic.json"
           else
@@ -88,6 +93,7 @@ jobs:
           path: |
             ${{ runner.temp }}/soak/soak.json
             ${{ runner.temp }}/soak/argo-*.json
+            ${{ runner.temp }}/soak/mesh-*.json
             ${{ runner.temp }}/soak/stages.json
             ${{ runner.temp }}/soak/traffic.json
             ${{ runner.temp }}/soak/rollbacks.jsonl

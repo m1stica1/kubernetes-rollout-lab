@@ -66,7 +66,7 @@ def load_release(path):
     return data
 
 
-def make_server(host, port, manifest):
+def make_server(host, port, manifest, *, mesh=False):
     # Each read-only image carries one release. A new Pod loads a new manifest.
     try:
         release = load_release(manifest)
@@ -74,14 +74,24 @@ def make_server(host, port, manifest):
         status = 200 if healthy else 503
         body = json.dumps({"version": release["version"],
                            "status": "ok" if healthy else "unhealthy"}).encode()
+        # A routable canary can fail a deeper health check. In the Istio
+        # experiment only, v3 still serves valid traffic during that fault.
+        serving = status, body
+        if mesh and release["version"] == "v3":
+            serving = 200, b'{"version":"v3","status":"ok"}'
     except (OSError, ValueError):
         status, body = 503, b'{"status":"unavailable"}'
+        serving = status, body
 
     class Handler(BaseHTTPRequestHandler):
-        timeout = 1
+        protocol_version = "HTTP/1.1" if mesh else "HTTP/1.0"
+        timeout = 90 if mesh else 1
         wbufsize = 4096
 
         def do_GET(self):
+            if mesh and self.path in ("/readyz", "/version"):
+                self.reply(*serving)
+                return
             if self.path not in ("/", "/healthz", "/version"):
                 self.reply(404, b'{"error":"not found"}')
                 return
@@ -97,6 +107,14 @@ def make_server(host, port, manifest):
 
         def log_message(self, *_):
             pass
+
+    if mesh:
+        # Envoy pools HTTP/1.1 connections. Each active upstream socket
+        # needs its own handler so idle keep-alives never block new requests.
+        class MeshHTTPServer(ThreadingHTTPServer):
+            request_queue_size = 1024
+
+        return MeshHTTPServer((host, port), Handler)
 
     class BufferedHandler(Handler):
         def setup(self):
@@ -124,6 +142,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--manifest", default="release.json")
+    parser.add_argument("--mesh", action="store_true", help="Use the Istio experiment's readiness and HTTP/1.1")
     args = parser.parse_args()
     # As PID 1 in the Pod, explicitly handle SIGTERM after preStop has drained
     # Service routing. The context manager waits for remaining worker requests.
@@ -131,7 +150,7 @@ def main():
         raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, terminate)
-    with make_server(args.host, args.port, args.manifest) as server:
+    with make_server(args.host, args.port, args.manifest, mesh=args.mesh) as server:
         print(f"Listening on {args.host}:{server.server_port}", flush=True)
         server.serve_forever()
 

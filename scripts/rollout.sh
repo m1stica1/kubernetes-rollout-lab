@@ -4,11 +4,13 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 soak=0
 canary=0
+mesh=0
 case "${1:-}" in
   --soak) soak=1 ;;
   --canary) soak=1; canary=1 ;;
+  --istio) soak=1; canary=1; mesh=1 ;;
   "") ;;
-  *) echo "Usage: bash scripts/rollout.sh [--soak|--canary]" >&2; exit 2 ;;
+  *) echo "Usage: bash scripts/rollout.sh [--soak|--canary|--istio]" >&2; exit 2 ;;
 esac
 for cmd in docker kind kubectl python3; do
   command -v "$cmd" >/dev/null || { echo "Missing prerequisite: $cmd" >&2; exit 1; }
@@ -40,6 +42,11 @@ cleanup() {
   result=$?
   trap - EXIT
   if (( canary && result != 0 )) && declare -F n >/dev/null; then
+    if (( mesh )); then
+      n get virtualservices.networking.istio.io -o yaml || true
+      k -n istio-system get pods -o wide || true
+      n logs pod/client -c istio-proxy --tail=15 || true
+    fi
     n get pods,rollouts,analysisruns -o wide || true
     n get analysisruns -o json > "$load_dir/argo-debug.json" || true
     n get events --sort-by=.lastTimestamp | tail -n 25 || true
@@ -115,14 +122,19 @@ for version in v1 v2 v3; do
   kind load docker-image "$image:$version" --name "$cluster"
 done
 sed "s|rollout-lab:v1|$image:v1|g" manifests/workload.yaml > "$tmp/workload.yaml"
-k apply -f "$tmp/workload.yaml" -l rollout-stage=bootstrap
+if (( mesh )); then
+  source scripts/istio.sh
+  install_mesh
+else
+  k apply -f "$tmp/workload.yaml" -l rollout-stage=bootstrap
+fi
 # Reuse the bootstrap Pod spec. Each additional client gets its own Pod IP.
 names=$(python3 -c 'from scripts.continuous_load import CLIENTS; print(" ".join(CLIENTS))')
 read -r -a clients <<< "$names"
 for client in "${clients[@]:1}"; do
   sed "s/^  name: client$/  name: $client/" "$tmp/workload.yaml" | k apply -f - -l app=rollout-lab-client
 done
-n wait --for=condition=Ready "${clients[@]/#/pod/}" --timeout=90s
+n wait --for=condition=Ready "${clients[@]/#/pod/}" --timeout=150s
 existing=$(n get deployment demo --ignore-not-found -o name)
 [[ -z "$existing" ]] || { echo "Deployment started before the load client" >&2; exit 1; }
 
@@ -148,6 +160,10 @@ if (( soak )); then
   for manifest in monitoring/alert-lab.yaml monitoring/manifests.yaml; do
     sed "s|rollout-lab:v1|$image:v1|g" "$manifest" | k apply -f -
   done
+  if (( mesh )); then
+    # The sampler initiates mesh calls. Its metrics endpoint stays open to Prometheus.
+    n patch deployment/exporter --type merge -p '{"spec":{"template":{"metadata":{"labels":{"sidecar.istio.io/inject":"true"}},"spec":{"serviceAccountName":"demo-probe"}}}}'
+  fi
   for app in exporter alert-receiver alert-drill alertmanager prometheus grafana; do
     if ! n rollout status "deployment/$app" --timeout=150s; then
       n get pods -o wide
@@ -169,19 +185,26 @@ if (( soak )); then
   done
   [[ -n "$grafana_port" ]] || { cat "$tmp/forward.log" >&2; exit 1; }
   capacity=$(docker exec "$node" cat /proc/sys/net/netfilter/nf_conntrack_max)
-  python3 scripts/live_metrics.py "$load_dir" "$capacity" "$tmp/stop-metrics" | \
-    n exec -i deployment/exporter -- python -u /monitor/serve.py publish &
+  metrics_args=()
+  if (( mesh )); then metrics_args+=(--mesh); fi
+  python3 scripts/live_metrics.py "$load_dir" "$capacity" "$tmp/stop-metrics" "${metrics_args[@]}" | \
+    n exec -i deployment/exporter -c exporter -- python -u /monitor/serve.py publish &
   publisher=$!
   python3 scripts/check_monitoring.py ready "$grafana_port" "$load_dir"
   # The soak measures an already serving application. The normal check retains cold start.
   if (( canary )); then
     source scripts/canary.sh
-    install_canary
+    if (( mesh )); then install_mesh_workload; else install_canary; fi
   else
     apply_v1
   fi
-  n exec deployment/exporter -- python /monitor/serve.py baseline
   client_args+=(--soak)
+  if (( mesh )); then
+    n exec deployment/exporter -c exporter -- python /monitor/serve.py mesh-stable
+    client_args+=(--mesh)
+  else
+    n exec deployment/exporter -- python /monitor/serve.py baseline
+  fi
 fi
 signal_phase() {
   local fd
@@ -222,7 +245,7 @@ for client in "${clients[@]}"; do
   exec {fd}<>"$tmp/$client.in"
   phase_fds+=("$fd")
   kubectl --kubeconfig "$config" --context "kind-$cluster" --namespace rollout-lab \
-    exec -i "pod/$client" -- python -u /app/continuous_load.py "${client_args[@]}" <&"$fd" > "$load_dir/$client.jsonl" 2> "$tmp/$client.log" &
+    exec -i "pod/$client" -c client -- python -u /app/continuous_load.py "${client_args[@]}" <&"$fd" > "$load_dir/$client.jsonl" 2> "$tmp/$client.log" &
   load_pids+=("$!")
 done
 # A slow exec session must not shorten that client's startup measurement.
@@ -388,7 +411,9 @@ marker.replace("/drill/start-ms.txt")
 else
   apply_v1
 fi
-if (( canary )); then
+if (( mesh )); then
+  run_mesh
+elif (( canary )); then
   run_canary
 else
   for ((cycle=1; cycle<=cycles; cycle++)); do
@@ -417,8 +442,12 @@ if (( soak )); then
   publisher=
   n exec deployment/alert-receiver -- cat /events/notifications.jsonl > "$load_dir/notifications.jsonl"
   n exec deployment/alert-drill -- cat /drill/phases.jsonl > "$load_dir/drill.jsonl"
-  n exec deployment/exporter -- cat /snapshots/probes.jsonl > "$load_dir/probes.jsonl"
-  if (( canary )); then
+  n exec deployment/exporter -c exporter -- cat /snapshots/probes.jsonl > "$load_dir/probes.jsonl"
+  if (( mesh )); then
+    python3 scripts/analyze_mesh.py "$load_dir"
+    mesh_observe verify
+    python3 scripts/check_monitoring.py istio "$grafana_port" "$load_dir"
+  elif (( canary )); then
     python3 scripts/analyze_canary.py "$load_dir"
     python3 scripts/check_monitoring.py canary "$grafana_port" "$load_dir"
   else
