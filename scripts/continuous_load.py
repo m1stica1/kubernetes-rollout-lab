@@ -273,6 +273,17 @@ def warm_pool(address):
         raise
 
 
+def next_poll(wake, pending, stop, mesh):
+    # A full pool cannot start a request at wake. Wait for I/O or the
+    # oldest request timeout, even when the next send is already overdue.
+    if not pending:
+        return wake
+    expiration = next(iter(pending.values())).sent + TIMEOUT_NS
+    if stop or (mesh and len(pending) >= MESH_IN_FLIGHT):
+        return expiration
+    return min(wake, expiration)
+
+
 def run(max_seconds=MAX_SECONDS, *, mesh=False):
     address = (socket.gethostbyname(SERVICE), 8080)
     idle = warm_pool(address) if mesh else []
@@ -335,10 +346,7 @@ def run(max_seconds=MAX_SECONDS, *, mesh=False):
             # socket work from the next wait and never retry a failed request.
             if not pending and phase == "stop":
                 break
-            until = now + TIMEOUT_NS if mesh and len(pending) == MESH_IN_FLIGHT else wake
-            if pending:
-                expiration = next(iter(pending.values())).sent + TIMEOUT_NS
-                until = expiration if phase == "stop" else min(wake, expiration)
+            until = next_poll(wake, pending, phase == "stop", mesh)
             delay = max(0, until - time.monotonic_ns()) / 1e9
             readable, writable, _ = select.select(reading, writing, [], delay)
             for sock in readable + writable:

@@ -58,6 +58,24 @@ class MeshTests(unittest.TestCase):
                 self.assertTrue(item.reusable)
                 idle.append(sock)
 
+    def test_full_pool_sleeps_until_io_or_first_timeout(self):
+        requests = {i: load.MeshExchange(i, "startup", i) for i in range(load.MESH_IN_FLIGHT)}
+        self.assertEqual(load.next_poll(5, requests, False, True), load.TIMEOUT_NS)
+        self.assertEqual(load.next_poll(5, requests, False, False), 5)
+        requests.pop(0)
+        self.assertEqual(load.next_poll(5, requests, False, True), 5)
+        self.assertEqual(load.next_poll(5, requests, True, True), load.TIMEOUT_NS + 1)
+
+    def test_warm_pool_requires_reusable_v1_connections(self):
+        server = self.server("v1")
+        pool = load.warm_pool(server.server_address)
+        self.addCleanup(lambda: [s.close() for s in pool])
+        self.assertEqual(len(pool), load.MESH_IN_FLIGHT)
+        self.assertTrue(all(not s.getblocking() for s in pool))
+        other = self.server("v2")
+        with self.assertRaisesRegex(RuntimeError, "warm-up"):
+            load.warm_pool(other.server_address)
+
     def test_fragmented_chunked_response_and_explicit_close(self):
         item = load.MeshExchange(0, "1-promote", 0)
         body = b'{"version":"v1","status":"ok"}'
