@@ -1,0 +1,395 @@
+{
+  "uid": "rollout-resources",
+  "title": "Rollout resources",
+  "description": "Whole-node cgroup measurements, Pod working sets and monitoring coverage in the dedicated kind cluster.",
+  "tags": ["kubernetes","rollout-lab","soak"],
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "utc",
+  "editable": false,
+  "refresh": "5s",
+  "graphTooltip": 1,
+  "time": {"from":"now-10m","to":"now"},
+  "links": [
+    {
+      "type": "link",
+      "title": "Service and latency",
+      "url": "/d/rollout-service/rollout-service",
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Node CPU · 10 s",
+      "description": "CPU used by the kind node over the most recent sampling interval, including the control plane.",
+      "gridPos": {"x":0,"y":0,"w":6,"h":4},
+      "fieldConfig": {
+        "defaults": {"unit":"suffix: cores","decimals":2,"color":{"mode":"fixed","fixedColor":"#5794F2"}},
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value",
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(rollout_node_cpu_cores{job=\"rollout\"})",
+          "legendFormat": "Node CPU · 10 s",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Node memory",
+      "description": "Memory charged to the entire node cgroup, including the file cache.",
+      "gridPos": {"x":6,"y":0,"w":6,"h":4},
+      "fieldConfig": {
+        "defaults": {"unit":"bytes","decimals":2,"color":{"mode":"fixed","fixedColor":"#B877E8"}},
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value",
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(rollout_node_memory_bytes{job=\"rollout\"})",
+          "legendFormat": "Node memory",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Conntrack usage",
+      "description": "Current connection tracking entries divided by the node maximum.",
+      "gridPos": {"x":12,"y":0,"w":6,"h":4},
+      "fieldConfig": {
+        "defaults": {"unit":"percent","decimals":2,"color":{"mode":"fixed","fixedColor":"#FFAC4A"}},
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value",
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * max(rollout_node_conntrack_entries{job=\"rollout\"}) / (max(rollout_node_conntrack_limit{job=\"rollout\"}) > 0)",
+          "legendFormat": "Conntrack usage",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Prometheus scrape",
+      "description": "Result of the latest Prometheus scrape of the rollout collector.",
+      "gridPos": {"x":18,"y":0,"w":6,"h":4},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {"mode":"thresholds"},
+          "thresholds": {"mode":"absolute","steps":[{"value":null,"color":"red"},{"value":1,"color":"green"}]},
+          "mappings": [
+            {
+              "type": "value",
+              "options": {"0":{"text":"DOWN","color":"red","index":0},"1":{"text":"UP","color":"green","index":1}}
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "min(up{job=\"rollout\"})",
+          "legendFormat": "Prometheus scrape",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "CPU by workload",
+      "description": "CPU cores used across all Pods of each role. The control plane and other node processes are outside these series.",
+      "gridPos": {"x":0,"y":4,"w":12,"h":8},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: cores",
+          "decimals": 3,
+          "color": {"mode":"fixed","fixedColor":"#26B9C9"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"off"}
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {"id":"byName","options":"Load clients"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#5794F2"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Prometheus"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#FFAC4A"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Grafana"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#B877E8"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Exporter"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#56B98B"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":[]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rollout_pod_cpu_cores{job=\"rollout\",role=\"web\"})",
+          "legendFormat": "Web",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rollout_pod_cpu_cores{job=\"rollout\",role=\"clients\"})",
+          "legendFormat": "Load clients",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rollout_pod_cpu_cores{job=\"rollout\",role=\"prometheus\"})",
+          "legendFormat": "Prometheus",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "expr": "sum(rollout_pod_cpu_cores{job=\"rollout\",role=\"grafana\"})",
+          "legendFormat": "Grafana",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "E",
+          "expr": "sum(rollout_pod_cpu_cores{job=\"rollout\",role=\"exporter\"})",
+          "legendFormat": "Exporter",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Memory by workload",
+      "description": "Combined working set of Pods in each role. Node memory also includes the control plane and charged cache.",
+      "gridPos": {"x":12,"y":4,"w":12,"h":8},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 2,
+          "color": {"mode":"fixed","fixedColor":"#26B9C9"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"off"}
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {"id":"byName","options":"Load clients"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#5794F2"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Prometheus"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#FFAC4A"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Grafana"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#B877E8"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Exporter"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#56B98B"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":[]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rollout_pod_memory_bytes{job=\"rollout\",role=\"web\"})",
+          "legendFormat": "Web",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rollout_pod_memory_bytes{job=\"rollout\",role=\"clients\"})",
+          "legendFormat": "Load clients",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rollout_pod_memory_bytes{job=\"rollout\",role=\"prometheus\"})",
+          "legendFormat": "Prometheus",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "expr": "sum(rollout_pod_memory_bytes{job=\"rollout\",role=\"grafana\"})",
+          "legendFormat": "Grafana",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "E",
+          "expr": "sum(rollout_pod_memory_bytes{job=\"rollout\",role=\"exporter\"})",
+          "legendFormat": "Exporter",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Tracked connections",
+      "description": "Connections recorded in the kind node network namespace. The maximum table size is the denominator of Conntrack usage.",
+      "gridPos": {"x":0,"y":12,"w":12,"h":8},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "color": {"mode":"fixed","fixedColor":"#FFAC4A"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 18,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"off"}
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":["max","lastNotNull"]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(rollout_node_conntrack_entries{job=\"rollout\"})",
+          "legendFormat": "Entries",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Collector snapshot age",
+      "description": "Seconds since the collector generated the most recently scraped snapshot. A rising age can indicate a stalled input stream even with a healthy scrape.",
+      "gridPos": {"x":12,"y":12,"w":12,"h":8},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2,
+          "color": {"mode":"fixed","fixedColor":"#26B9C9"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 16,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "linear",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"off"}
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":["max","lastNotNull"]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - max(rollout_snapshot_timestamp_seconds{job=\"rollout\"})",
+          "legendFormat": "Age",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    }
+  ]
+}

@@ -1,0 +1,658 @@
+{
+  "run": "https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53117434546",
+  "commit": "aa755bee2f5a4bd2c23c5b0186294cf8405f474b",
+  "environment": "Lab versions: kind 0.33.0, kubectl 1.37.0, Kubernetes 1.37.0",
+  "sha256": {
+    "soak-results": "c3fe6d306a0533deb1a291377305b1b7067678563708fd1c1296d958f8cc1642",
+    "soak-clients-a": "41606d38583bfc39624c4c75e778cd91714c245685351e18e6ce2f86153cf8b4",
+    "soak-clients-b": "48c2e8b2a60e7a57b60a16920cc7f5fbe021e433841eb7cbe9d25a997f8d4618",
+    "soak-clients-c": "8d0a28cd3508a516477c165b01b07270e2b25d82f6c2326cd90b719b72c93917"
+  },
+  "monitoring": {
+    "versions": {
+      "v1": 358488,
+      "v2": 2641512,
+      "v3": 0,
+      "unknown": 0
+    },
+    "requests": 3000000,
+    "errors": 0,
+    "histogram_ms": {
+      "p50_ms": 0.14611657755334423,
+      "p95_ms": 0.30849793021880545,
+      "p99_ms": 0.7445336714567484
+    },
+    "start_ms": 1798794688150,
+    "panels": 17,
+    "targets": 38,
+    "samples": 300,
+    "max_scrape_gap_s": 2,
+    "live": [
+      {
+        "cycle": 1,
+        "rejected": 1,
+        "up": 1,
+        "clients": 10,
+        "rps": 4995.555555555556,
+        "errors": 0,
+        "v3": 0,
+        "p95_ms": 0.2578575170246199,
+        "cores": 1.1488,
+        "bytes": 4074160128,
+        "age": 1.1640000343322754
+      },
+      {
+        "cycle": 2,
+        "rejected": 1,
+        "up": 1,
+        "clients": 10,
+        "rps": 5013.333333333334,
+        "errors": 0,
+        "v3": 0,
+        "p95_ms": 0.27125792296440754,
+        "cores": 1.2316,
+        "bytes": 4086026240,
+        "age": 1.1039998531341553
+      },
+      {
+        "cycle": 3,
+        "rejected": 1,
+        "up": 1,
+        "clients": 10,
+        "rps": 5013.333333333334,
+        "errors": 0,
+        "v3": 0,
+        "p95_ms": 0.28227021597187324,
+        "cores": 1.1745,
+        "bytes": 4079538176,
+        "age": 0.2780001163482666
+      },
+      {
+        "cycle": 4,
+        "rejected": 1,
+        "up": 1,
+        "clients": 10,
+        "rps": 5013.333333333334,
+        "errors": 0,
+        "v3": 0,
+        "p95_ms": 0.28099537037037026,
+        "cores": 1.2449,
+        "bytes": 4119228416,
+        "age": 0.1679999828338623
+      },
+      {
+        "cycle": 5,
+        "rejected": 1,
+        "up": 1,
+        "clients": 10,
+        "rps": 5013.333333333334,
+        "errors": 0,
+        "v3": 0,
+        "p95_ms": 0.2747434435575827,
+        "cores": 1.2213,
+        "bytes": 4126789632,
+        "age": 1.2199997901916504
+      }
+    ],
+    "stats": [
+      {
+        "uid": "rollout-service",
+        "panel": "Throughput · 20 s",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 4700.057825,
+        "maximum": 5059.555555555556,
+        "mean": 4999.1054012345685
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Availability · 20 s",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 100,
+        "maximum": 100,
+        "mean": 100
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "p95 latency · 20 s",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 0.2410895747083175,
+        "maximum": 0.4852090163934417,
+        "mean": 0.3127915567671713
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Errors since start",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 0,
+        "maximum": 0,
+        "mean": 0
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Service traffic by version",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 4700.057825,
+        "maximum": 5059.555555555556,
+        "mean": 4999.1054012345685
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Service traffic by version",
+        "ref": "B",
+        "samples": 117,
+        "minimum": 0,
+        "maximum": 4284.944444444444,
+        "mean": 572.3717948717949
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Service traffic by version",
+        "ref": "C",
+        "samples": 117,
+        "minimum": 723.9444444444445,
+        "maximum": 5059.555555555556,
+        "mean": 4426.733606362774
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Service traffic by version",
+        "ref": "D",
+        "samples": 117,
+        "minimum": 0,
+        "maximum": 0,
+        "mean": 0
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Client latency distribution",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 0.1412194488743834,
+        "maximum": 0.1565551740879456,
+        "mean": 0.14662122947038977
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Client latency distribution",
+        "ref": "B",
+        "samples": 117,
+        "minimum": 0.2410895747083175,
+        "maximum": 0.4852090163934417,
+        "mean": 0.3127915567671713
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Client latency distribution",
+        "ref": "C",
+        "samples": 117,
+        "minimum": 0.3912771739130436,
+        "maximum": 1.4798819095477331,
+        "mean": 0.7125844208513629
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Correct responses",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 100,
+        "maximum": 100,
+        "mean": 100
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Load clients and cycle",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 10,
+        "maximum": 10,
+        "mean": 10
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Load clients and cycle",
+        "ref": "B",
+        "samples": 117,
+        "minimum": 1,
+        "maximum": 5,
+        "mean": 3.051282051282051
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Rollout phases",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 0,
+        "maximum": 1,
+        "mean": 0.017094017094017096
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Rollout phases",
+        "ref": "B",
+        "samples": 117,
+        "minimum": 0,
+        "maximum": 1,
+        "mean": 0.05982905982905983
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Rollout phases",
+        "ref": "C",
+        "samples": 117,
+        "minimum": 0,
+        "maximum": 1,
+        "mean": 0.017094017094017096
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Rollout phases",
+        "ref": "D",
+        "samples": 117,
+        "minimum": 0,
+        "maximum": 1,
+        "mean": 0.03418803418803419
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Rollout phases",
+        "ref": "E",
+        "samples": 117,
+        "minimum": 0,
+        "maximum": 1,
+        "mean": 0.42735042735042733
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Rollout phases",
+        "ref": "F",
+        "samples": 117,
+        "minimum": 0,
+        "maximum": 1,
+        "mean": 0.05128205128205128
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Rollout phases",
+        "ref": "G",
+        "samples": 117,
+        "minimum": 0,
+        "maximum": 1,
+        "mean": 0.3076923076923077
+      },
+      {
+        "uid": "rollout-service",
+        "panel": "Rollout phases",
+        "ref": "H",
+        "samples": 117,
+        "minimum": 0,
+        "maximum": 1,
+        "mean": 0.08547008547008547
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "Node CPU · 10 s",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 1.1381,
+        "maximum": 1.4034,
+        "mean": 1.2334905982905984
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "Node memory",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 4038574080,
+        "maximum": 4126789632,
+        "mean": 4078839755.4871793
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "Conntrack usage",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 4.883289337158203,
+        "maximum": 13.233375549316406,
+        "mean": 11.605749374780899
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "Prometheus scrape",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 1,
+        "maximum": 1,
+        "mean": 1
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "CPU by workload",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 0,
+        "maximum": 0.285594419,
+        "mean": 0.22700544536752137
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "CPU by workload",
+        "ref": "B",
+        "samples": 117,
+        "minimum": 0.314597999,
+        "maximum": 0.819920806,
+        "mean": 0.7614706203162394
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "CPU by workload",
+        "ref": "C",
+        "samples": 117,
+        "minimum": 0.001672712,
+        "maximum": 0.002453643,
+        "mean": 0.0020025220085470087
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "CPU by workload",
+        "ref": "D",
+        "samples": 117,
+        "minimum": 0.0052138,
+        "maximum": 0.156308599,
+        "mean": 0.007974717085470085
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "CPU by workload",
+        "ref": "E",
+        "samples": 117,
+        "minimum": 0.000934593,
+        "maximum": 0.014337369,
+        "mean": 0.0017764192735042735
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "Memory by workload",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 0,
+        "maximum": 48762880,
+        "mean": 32746644.786324788
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "Memory by workload",
+        "ref": "B",
+        "samples": 117,
+        "minimum": 132874240,
+        "maximum": 188198912,
+        "mean": 174452700.991453
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "Memory by workload",
+        "ref": "C",
+        "samples": 117,
+        "minimum": 32317440,
+        "maximum": 42188800,
+        "mean": 35447694.222222224
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "Memory by workload",
+        "ref": "D",
+        "samples": 117,
+        "minimum": 217153536,
+        "maximum": 234651648,
+        "mean": 221284754.5982906
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "Memory by workload",
+        "ref": "E",
+        "samples": 117,
+        "minimum": 27701248,
+        "maximum": 27701248,
+        "mean": 27701248
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "Tracked connections",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 51205,
+        "maximum": 138762,
+        "mean": 121695.10256410256
+      },
+      {
+        "uid": "rollout-resources",
+        "panel": "Collector snapshot age",
+        "ref": "A",
+        "samples": 117,
+        "minimum": 0.21900010108947754,
+        "maximum": 1.4230000972747803,
+        "mean": 0.8117180481935159
+      }
+    ]
+  },
+  "workload": {
+    "seconds": 600,
+    "target_rps": 5000,
+    "clients": 10,
+    "overall": {
+      "requests": 3000000,
+      "errors": 0,
+      "versions": {
+        "v1": 358488,
+        "v2": 2641512
+      },
+      "duration_us": 600000000,
+      "rps": 5000,
+      "p50_us": 147,
+      "p95_us": 307,
+      "p99_us": 743
+    },
+    "max_gap_us": 2829,
+    "outside_window": 734,
+    "outside_errors": 0,
+    "cycles": {
+      "1": {
+        "requests": 600025,
+        "errors": 0,
+        "versions": {
+          "v1": 36166,
+          "v2": 563859
+        },
+        "duration_us": 120005714,
+        "rps": 4999.97,
+        "p50_us": 145,
+        "p95_us": 280,
+        "p99_us": 631
+      },
+      "2": {
+        "requests": 599996,
+        "errors": 0,
+        "versions": {
+          "v2": 519600,
+          "v1": 80396
+        },
+        "duration_us": 119999080,
+        "rps": 5000.005,
+        "p50_us": 147,
+        "p95_us": 317,
+        "p99_us": 799
+      },
+      "3": {
+        "requests": 600003,
+        "errors": 0,
+        "versions": {
+          "v2": 514612,
+          "v1": 85391
+        },
+        "duration_us": 120000342,
+        "rps": 5000.011,
+        "p50_us": 147,
+        "p95_us": 317,
+        "p99_us": 780
+      },
+      "4": {
+        "requests": 599999,
+        "errors": 0,
+        "versions": {
+          "v2": 523678,
+          "v1": 76321
+        },
+        "duration_us": 120000046,
+        "rps": 4999.99,
+        "p50_us": 148,
+        "p95_us": 315,
+        "p99_us": 762
+      },
+      "5": {
+        "requests": 599977,
+        "errors": 0,
+        "versions": {
+          "v2": 519763,
+          "v1": 80214
+        },
+        "duration_us": 119994818,
+        "rps": 5000.024,
+        "p50_us": 147,
+        "p95_us": 310,
+        "p99_us": 741
+      }
+    },
+    "phases": {
+      "reset": {
+        "count": 267846,
+        "rps": 5000.013,
+        "total_us": 53569062,
+        "p95_us": 450,
+        "versions": {
+          "v2": 101516,
+          "v1": 166330
+        }
+      },
+      "promote": {
+        "count": 172712,
+        "rps": 5000.003,
+        "total_us": 34542378,
+        "p95_us": 432,
+        "versions": {
+          "v1": 105473,
+          "v2": 67239
+        }
+      },
+      "drain": {
+        "count": 144863,
+        "rps": 4999.933,
+        "total_us": 28972991,
+        "p95_us": 541,
+        "versions": {
+          "v2": 144863
+        }
+      },
+      "v2": {
+        "count": 86256,
+        "rps": 5000.27,
+        "total_us": 17250268,
+        "p95_us": 294,
+        "versions": {
+          "v2": 86256
+        }
+      },
+      "rejected": {
+        "count": 1243829,
+        "rps": 4999.983,
+        "total_us": 248766635,
+        "p95_us": 262,
+        "versions": {
+          "v2": 1243829
+        }
+      },
+      "rollback": {
+        "count": 151755,
+        "rps": 4999.989,
+        "total_us": 30351064,
+        "p95_us": 523,
+        "versions": {
+          "v2": 151755
+        }
+      },
+      "restored": {
+        "count": 846054,
+        "rps": 5000.013,
+        "total_us": 169210347,
+        "p95_us": 249,
+        "versions": {
+          "v2": 846054
+        }
+      }
+    },
+    "min_per_second": 4986,
+    "max_per_second": 5014
+  },
+  "checks": {
+    "probes": 240,
+    "direct_http_503": 5,
+    "rollbacks": 5,
+    "requests_during_undo": [
+      900,
+      722,
+      712,
+      702,
+      705
+    ]
+  },
+  "pod_summary": {
+    "web": {
+      "cpu_samples": 61,
+      "memory_samples": 61,
+      "mean_cpu": 0.22195,
+      "max_cpu": 0.28559,
+      "peak_mib": 46.504
+    },
+    "clients": {
+      "cpu_samples": 61,
+      "memory_samples": 61,
+      "mean_cpu": 0.74568,
+      "max_cpu": 0.81992,
+      "peak_mib": 179.48
+    },
+    "prometheus": {
+      "cpu_samples": 61,
+      "memory_samples": 61,
+      "mean_cpu": 0.00222,
+      "max_cpu": 0.01502,
+      "peak_mib": 40.234
+    },
+    "grafana": {
+      "cpu_samples": 61,
+      "memory_samples": 61,
+      "mean_cpu": 0.01159,
+      "max_cpu": 0.15631,
+      "peak_mib": 223.781
+    },
+    "exporter": {
+      "cpu_samples": 61,
+      "memory_samples": 61,
+      "mean_cpu": 0.00223,
+      "max_cpu": 0.02336,
+      "peak_mib": 26.418
+    }
+  },
+  "web_zero_cpu_and_memory_samples": 6,
+  "node_summary": {
+    "samples": 61,
+    "duration_s": 600.007741,
+    "mean_cores": 1.233,
+    "peak_cores": 1.4034,
+    "peak_mib": 3935.6,
+    "peak_entries": 138762
+  },
+  "query_results": 4446
+}

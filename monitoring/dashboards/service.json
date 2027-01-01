@@ -1,0 +1,501 @@
+{
+  "uid": "rollout-service",
+  "title": "Rollout service",
+  "description": "End-to-end load client outcomes, response times and release transitions for the Kubernetes rollout soak.",
+  "tags": ["kubernetes","rollout-lab","soak"],
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "utc",
+  "editable": false,
+  "refresh": "5s",
+  "graphTooltip": 1,
+  "time": {"from":"now-10m","to":"now"},
+  "links": [
+    {
+      "type": "link",
+      "title": "Node and Pod resources",
+      "url": "/d/rollout-resources/rollout-resources",
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Throughput · 20 s",
+      "description": "Client completions per second, including failed attempts. Target 5,000 requests/s.",
+      "gridPos": {"x":0,"y":0,"w":6,"h":4},
+      "fieldConfig": {
+        "defaults": {"unit":"reqps","decimals":0,"color":{"mode":"fixed","fixedColor":"#5794F2"}},
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value",
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(rollout_requests_total{job=\"rollout\"}[20s]))",
+          "legendFormat": "Throughput · 20 s",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Availability · 20 s",
+      "description": "Share of attempts returning HTTP 200 and a healthy version allowed in the current phase. Idle intervals have no ratio.",
+      "gridPos": {"x":6,"y":0,"w":6,"h":4},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 3,
+          "color": {"mode":"thresholds"},
+          "thresholds": {"mode":"absolute","steps":[{"value":null,"color":"red"},{"value":100,"color":"green"}]}
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * sum(rate(rollout_requests_total{job=\"rollout\",result=\"ok\"}[20s])) / (sum(rate(rollout_requests_total{job=\"rollout\"}[20s])) > 0)",
+          "legendFormat": "Availability · 20 s",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "p95 latency · 20 s",
+      "description": "Client-side latency estimated from cumulative histogram buckets over the last 20 seconds.",
+      "gridPos": {"x":12,"y":0,"w":6,"h":4},
+      "fieldConfig": {"defaults":{"unit":"ms","decimals":3,"color":{"mode":"fixed","fixedColor":"#B877E8"}},"overrides":[]},
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value",
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(rollout_request_duration_seconds_bucket{job=\"rollout\"}[20s])))",
+          "legendFormat": "p95 latency · 20 s",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Errors since start",
+      "description": "Cumulative client failures including timeouts, transport errors and unexpected responses. Direct Pod checks are separate.",
+      "gridPos": {"x":18,"y":0,"w":6,"h":4},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {"mode":"thresholds"},
+          "thresholds": {"mode":"absolute","steps":[{"value":null,"color":"green"},{"value":1,"color":"red"}]}
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rollout_requests_total{job=\"rollout\",result=\"error\"})",
+          "legendFormat": "Errors since start",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Service traffic by version",
+      "description": "All attempts and their observed versions over rolling 20-second intervals. A direct health probe of v3 is outside this stream.",
+      "gridPos": {"x":0,"y":4,"w":12,"h":8},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 0,
+          "color": {"mode":"fixed","fixedColor":"#5794F2"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "linear",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"off"},
+            "axisSoftMax": 5350
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {"id":"byName","options":"v1"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#26B9C9"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"v2"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#B877E8"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"v3"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#F15F6E"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Total"},
+            "properties": [
+              {"id":"custom.lineStyle","value":{"fill":"dash","dash":[6,4]}},
+              {"id":"custom.fillOpacity","value":0}
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":[]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(rollout_requests_total{job=\"rollout\"}[20s]))",
+          "legendFormat": "Total",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(rollout_requests_total{job=\"rollout\",version=\"v1\"}[20s]))",
+          "legendFormat": "v1",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(rollout_requests_total{job=\"rollout\",version=\"v2\"}[20s]))",
+          "legendFormat": "v2",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "expr": "sum(rate(rollout_requests_total{job=\"rollout\",version=\"v3\"}[20s]))",
+          "legendFormat": "v3",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Client latency distribution",
+      "description": "p50, p95 and p99 from Prometheus histogram buckets over 20 seconds. Exact percentiles are available in the raw log report.",
+      "gridPos": {"x":12,"y":4,"w":12,"h":8},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 3,
+          "color": {"mode":"fixed","fixedColor":"#26B9C9"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "linear",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"off"}
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {"id":"byName","options":"p95"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#B877E8"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"p99"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#FFAC4A"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":[]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * histogram_quantile(0.50, sum by (le) (rate(rollout_request_duration_seconds_bucket{job=\"rollout\"}[20s])))",
+          "legendFormat": "p50",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "1000 * histogram_quantile(0.95, sum by (le) (rate(rollout_request_duration_seconds_bucket{job=\"rollout\"}[20s])))",
+          "legendFormat": "p95",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "1000 * histogram_quantile(0.99, sum by (le) (rate(rollout_request_duration_seconds_bucket{job=\"rollout\"}[20s])))",
+          "legendFormat": "p99",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Correct responses",
+      "description": "Rolling 20-second availability through the ClusterIP Service. Incorrect versions count against availability even with HTTP 200.",
+      "gridPos": {"x":0,"y":12,"w":12,"h":6},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 3,
+          "color": {"mode":"fixed","fixedColor":"#56B98B"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 14,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "linear",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"off"},
+            "axisSoftMin": 99,
+            "axisSoftMax": 100.1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":["min","lastNotNull"]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * sum(rate(rollout_requests_total{job=\"rollout\",result=\"ok\"}[20s])) / (sum(rate(rollout_requests_total{job=\"rollout\"}[20s])) > 0)",
+          "legendFormat": "Availability",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Load clients and cycle",
+      "description": "Number of reporting client streams and the active rollout cycle during the five-cycle test.",
+      "gridPos": {"x":12,"y":12,"w":12,"h":6},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {"mode":"fixed","fixedColor":"#5794F2"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"off"},
+            "axisSoftMax": 11
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {"id":"byName","options":"Cycle"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#FFAC4A"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":[]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(rollout_clients{job=\"rollout\"})",
+          "legendFormat": "Clients",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "max(rollout_cycle{job=\"rollout\"})",
+          "legendFormat": "Cycle",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Rollout phases",
+      "description": "Sampled phase at scrape time. Brief transitions can be missed between scrapes. Exact phase times are in the soak report.",
+      "gridPos": {"x":0,"y":18,"w":24,"h":5},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {"mode":"fixed","fixedColor":"#5794F2"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 0,
+            "fillOpacity": 90,
+            "gradientMode": "none",
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"off"},
+            "stacking": {"mode":"normal","group":"A"},
+            "axisPlacement": "hidden"
+          },
+          "min": 0,
+          "max": 1
+        },
+        "overrides": [
+          {
+            "matcher": {"id":"byName","options":"Promote"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#26B9C9"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Drain"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#B877E8"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"v2"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#56B98B"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Reject v3"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#FFAC4A"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Rollback"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#F15F6E"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Restored"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#9DDC73"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Reset to v1"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#9AA4B6"}}]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":[]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(rollout_phase{job=\"rollout\",phase=\"v1\"})",
+          "legendFormat": "v1",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "max(rollout_phase{job=\"rollout\",phase=\"promote\"})",
+          "legendFormat": "Promote",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "max(rollout_phase{job=\"rollout\",phase=\"drain\"})",
+          "legendFormat": "Drain",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "expr": "max(rollout_phase{job=\"rollout\",phase=\"v2\"})",
+          "legendFormat": "v2",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "E",
+          "expr": "max(rollout_phase{job=\"rollout\",phase=\"rejected\"})",
+          "legendFormat": "Reject v3",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "F",
+          "expr": "max(rollout_phase{job=\"rollout\",phase=\"rollback\"})",
+          "legendFormat": "Rollback",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "G",
+          "expr": "max(rollout_phase{job=\"rollout\",phase=\"restored\"})",
+          "legendFormat": "Restored",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "H",
+          "expr": "max(rollout_phase{job=\"rollout\",phase=\"reset\"})",
+          "legendFormat": "Reset to v1",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    }
+  ]
+}
