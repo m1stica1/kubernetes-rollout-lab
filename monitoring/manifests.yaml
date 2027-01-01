@@ -285,6 +285,7 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/prometheus, readOnly: true}
             - {name: data, mountPath: /prometheus}
+            - {name: rule-test-tmp, mountPath: /tmp}
       volumes:
         - name: config
           projected:
@@ -293,6 +294,9 @@ spec:
               - configMap: {name: rule-tests}
         - name: data
           emptyDir: {sizeLimit: 1Gi}
+        # promtool creates and removes a scratch TSDB per test case.
+        - name: rule-test-tmp
+          emptyDir: {sizeLimit: 256Mi}
 ---
 apiVersion: v1
 kind: Service
