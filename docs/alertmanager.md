@@ -16,6 +16,8 @@ flowchart LR
 
 The [SLO guide](slo.md) covers four additional multi-window rules evaluated on both streams. These share the webhook and the same three fault windows.
 
+During a soak, [candidate burn alerts](automatic-rollback.md) also reach the webhook. They are the only notifications that can authorize a Deployment change. Their ten deliveries are checked independently of the 16 drill deliveries.
+
 ## Rules and response
 
 Each rule uses a rolling ten-second window. The hold time specifies how long the condition must stay true before Prometheus marks the alert as firing. These are short thresholds for a single-node kind experiment.

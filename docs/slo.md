@@ -2,6 +2,8 @@
 
 The [soak test](../.github/workflows/soak.yml) measures five rollouts in one **600-second** window. These objectives describe this experiment on a single kind node. A monthly availability claim would need a separate, persistent measurement period and different alert windows.
 
+The [automatic rollback policy](automatic-rollback.md) applies a separate fast burn rule to direct candidate health probes. Those probes stay outside both client budgets and the isolated drill.
+
 ## Two independent objectives
 
 | Objective | Good request | Service level objective | Budget for exactly 3,000,000 attempts |
@@ -61,7 +63,7 @@ Delivery time includes rule evaluation, the hold and webhook delivery. Recovery 
 ## Reproduce and inspect
 
 1. Open [Kubernetes soak test](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml) and select **Run workflow**. For local testing, use the [retained cluster instructions](monitoring.md#inspect-locally).
-2. The runner validates both rule files with `promtool` and executes [five alert scenarios](../tests/alert-rules.test.yml) and [seven SLO scenarios](../tests/slo-rules.test.yml) before loading the Service. A bounded scratch volume supports the rule tests on a read-only container filesystem.
+2. The runner validates all three rule files with `promtool` and executes [five alert scenarios](../tests/alert-rules.test.yml), [seven SLO scenarios](../tests/slo-rules.test.yml) and [nine candidate scenarios](../tests/candidate-rules.test.yml) before loading the Service. A bounded scratch volume supports the rule tests on a read-only container filesystem.
 3. The [isolated HTTP fixture](alertmanager.md) makes three faults. The 60–100 s outage has only a fast alert because 180 seconds have yet to elapse. The 200–240 s partial failures and the 340–380 s delay each exercise both speeds. The [webhook receiver](../monitoring/receiver.py) is internal to kind. No external recipients are configured.
 4. The [verifier](../scripts/check_slo.py) checks the hold, firing history, both window values at recovery, severity and paired webhook timestamps. A second availability incident reuses the first fingerprint, so the verifier also checks the incident start time. A firing alert on the measured Service fails the run.
 5. For a retained cluster, open [Rollout SLO](http://127.0.0.1:3000/d/rollout-slo/rollout-slo) via the Grafana loopback forward and select the time range from `start-ms.txt` to that timestamp plus 600,000 ms. The top four values reflect the most recent scrape in the displayed interval. Use the final counters in `slo.json` for exact totals.
