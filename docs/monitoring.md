@@ -24,10 +24,12 @@ Every 200 ms plus processing time, the runner sends an aggregate snapshot over a
 
 ## Read the dashboards
 
+- **[Rollout SLO](../monitoring/dashboards/slo.json)** shows correct responses, the share within 10 ms, budget remaining and both pairs of burn windows. [SLO definitions and verified measurements](slo.md).
+
 - **[Rollout service](../monitoring/dashboards/service.json)** shows throughput, correct response percentage, errors, traffic by version, p50, p95 and p99 latency, client count, cycle and phase. A healthy rejection of v3 keeps the v3 Service rate at zero. The phase changes when the first client reports its marker. Precise phase boundaries and conformance come from the [raw replay](../scripts/analyze_soak.py).
 - **[Rollout resources](../monitoring/dashboards/resources.json)** shows node CPU and memory, tracked connections, Prometheus scrape health, exporter snapshot age and CPU and memory by Pod role. A healthy scrape can still read an old snapshot, so check both scrape health and snapshot age.
 
-The Service plots use 20-second rates. Small variations from the target are expected with two-second scrapes, batched responses and a rolling window. Grafana estimates latency percentiles from Prometheus histogram buckets. The soak report computes exact nearest ranks from microsecond client timings. The verification checks that each exact rank falls in the corresponding bucket. The final window count and all version and error counters must agree exactly.
+The Rollout service plots use 20-second rates. Small variations from the target are expected with two-second scrapes, batched responses and a rolling window. Grafana estimates latency percentiles from Prometheus histogram buckets. The soak report computes exact nearest ranks from microsecond client timings. The verification checks that each exact rank falls in the corresponding bucket. The final window count and all version and error counters must agree exactly.
 
 [Resource samples](../scripts/soak_resources.py) arrive every ten seconds. Node CPU is the change in cgroup CPU time over the sampling interval in cores. Node memory includes file cache. The Pod plots group kubelet CPU and working set by web, clients, Prometheus, Grafana and exporter. CPU uses reported nanocores or the change in CPU time for the same Pod UID. Missing values may reuse a measurement for up to 25 seconds while a replacement Pod starts. The node also runs the control plane. Pod working sets and total node memory are different measures.
 
@@ -65,19 +67,20 @@ The entire kind node averaged 1.233 cores and reached 3935.6 MiB of sampled memo
 
 ## Run in GitHub Actions
 
-Open [Kubernetes soak test](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml) and select **Run workflow**. The job starts the stack and verifies both dashboards and the Prometheus target before sending load. During each of five v3 rejections it queries the Grafana data source before rollback. The [final check](../scripts/check_monitoring.py) compares the saved panel definitions with the live dashboards, executes every target over the test interval, and checks for finite samples, scrape coverage and agreement with client counts.
+Open [Kubernetes soak test](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml) and select **Run workflow**. The job starts the stack and verifies all three dashboards and the Prometheus target before sending load. During each of five v3 rejections it queries the Grafana data source before rollback. The [final check](../scripts/check_monitoring.py) compares the saved panel definitions with the live dashboards, executes every target over the test interval, and checks for finite samples, scrape coverage and agreement with client counts.
 
 The `soak-results` artifact contains the following files in addition to the ordinary soak report.
 
 | File | Contents |
 | --- | --- |
+| `slo.json`, `burn.csv` | [Objectives, budget usage and two-second burn samples](slo.md) |
 | `alerts.json`, `drill.jsonl`, `notifications.jsonl` | [Alertmanager delivery and recovery evidence](alertmanager.md) |
 | `monitoring.json` | Panel statistics, scrape coverage, live checks, final Prometheus counters and histogram estimates |
 | `panels.csv` | Results of each panel target on a five-second grid after 20 seconds of warm-up |
 | `live.jsonl` | One Grafana check per rejected v3 rollout |
 | `resources.csv`, `pods.csv` | Node and Pod measurements on the monotonic clock |
 | `start-ms.txt` | Window start on the Unix clock for the Grafana time range |
-| `service.png`, `resources.png` | Optional [Chrome captures](../scripts/capture_grafana.py) of the dashboards over the completed window |
+| `service.png`, `resources.png`, `slo.png` | Optional [Chrome captures](../scripts/capture_grafana.py) of the dashboards over the completed window |
 
 GitHub retains the four artifacts for 14 days. The browser capture is optional. The Prometheus and Grafana API checks must pass. The ephemeral cluster and its time series are removed at the end of the job.
 
@@ -96,6 +99,6 @@ kubectl --kubeconfig "$LAB_KUBECONFIG" -n rollout-lab port-forward --address 127
 kubectl --kubeconfig "$LAB_KUBECONFIG" -n rollout-lab port-forward --address 127.0.0.1 service/prometheus 9090:9090
 ```
 
-Open [Rollout service](http://127.0.0.1:3000/d/rollout-service/rollout-service), [Rollout resources](http://127.0.0.1:3000/d/rollout-resources/rollout-resources) or [Prometheus targets](http://127.0.0.1:9090/targets). Select the recorded time range from `start-ms.txt` to that value plus 600,000 ms. After the run the exporter holds its final snapshot, so its age increases and rolling rates fall to zero.
+Open [Rollout service](http://127.0.0.1:3000/d/rollout-service/rollout-service), [Rollout resources](http://127.0.0.1:3000/d/rollout-resources/rollout-resources), [Rollout SLO](http://127.0.0.1:3000/d/rollout-slo/rollout-slo) or [Prometheus targets](http://127.0.0.1:9090/targets). Select the recorded time range from `start-ms.txt` to that value plus 600,000 ms. After the run the exporter holds its final snapshot, so its age increases and rolling rates fall to zero.
 
 Stop both forwards and follow the cleanup instructions printed for that specific cluster and temporary directory. Remove the three local image tags named after the retained cluster when finished.

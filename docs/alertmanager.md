@@ -1,6 +1,6 @@
 # Alertmanager during a rollout
 
-The [soak workflow](../.github/workflows/soak.yml) deploys [Alertmanager](../monitoring/alertmanager.yaml) alongside Prometheus and Grafana. The same three [Prometheus rules](../monitoring/manifests.yaml) evaluate two independent streams every two seconds. A failed readiness probe on a new Pod is expected here. Application health is measured at the Service, using the responses received by the ten clients.
+The [soak workflow](../.github/workflows/soak.yml) deploys [Alertmanager](../monitoring/alertmanager.yaml) alongside Prometheus and Grafana. The same three baseline [Prometheus rules](../monitoring/manifests.yaml) evaluate two independent streams every two seconds. A failed readiness probe on a new Pod is expected here. Application health is measured at the Service, using the responses received by the ten clients.
 
 ```mermaid
 flowchart LR
@@ -13,6 +13,8 @@ flowchart LR
     W --> V["Soak verification"]
     P -->|"firing history via Grafana"| V
 ```
+
+The [SLO guide](slo.md) covers four additional multi-window rules evaluated on both streams. These share the webhook and the same three fault windows.
 
 ## Rules and response
 
@@ -30,7 +32,7 @@ Prometheus aggregates by `job`, keeping the client counters and histograms separ
 
 Alertmanager groups by alert name and job. It waits one second for a new group, checks changes every three seconds and repeats unchanged firing notifications after 30 minutes. The [in-cluster webhook](../monitoring/receiver.py) persists each event before acknowledging it. Both firing and resolved notifications go to `lab-webhook`. The ClusterIP Services are private to the disposable lab. There is no external recipient.
 
-## Verified run
+## Verified baseline run
 
 [Soak #3](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53121396860) ran on a single kind node at [the tested revision](https://github.com/m1stica1/kubernetes-rollout-lab/commit/4310a9b0750f8be79900e8e1342a54392b8cc79f). In 600 seconds the Service returned the correct version and HTTP 200 on all 3,000,001 measured requests. Exact client latency was 0.168 ms at p50, 0.357 ms at p95 and 0.841 ms at p99. All 1,406,386 requests during v3 rejection and rollback returned v2. Each direct health probe of the five v3 Pods returned the expected HTTP 503.
 
@@ -50,7 +52,7 @@ Run [Kubernetes soak test](https://github.com/m1stica1/kubernetes-rollout-lab/ac
 
 The [runner](../scripts/rollout.sh) copies the common start timestamp to the drill Pod. At 60, 200 and 340 seconds the fixture starts a 40-second fault. It serves only HTTP 503, then one HTTP 500 per ten requests in the next window, then HTTP 200 after an 80 ms delay in the last window. Between windows it serves healthy replies. The test never sends synthetic alerts directly to the Alertmanager API.
 
-The [verifier](../scripts/check_alerts.py) checks HTTP outcomes, the Prometheus `ALERTS` history and six delivered events. Each recovery must match the incident's fingerprint and start time. A late, missing, duplicate or misrouted webhook, a firing Service alert or insufficient rule samples fails CI. The `soak-results` artifact retains `drill.jsonl`, `notifications.jsonl` and `alerts.json` for 14 days.
+The [verifier](../scripts/check_alerts.py) checks HTTP outcomes, the Prometheus `ALERTS` history and six baseline deliveries. The [SLO verifier](../scripts/check_slo.py) checks ten additional deliveries for five burn incidents. Each recovery must match the incident's fingerprint and start time. A late, missing, duplicate or misrouted webhook, a firing Service alert or insufficient rule samples fails CI. The `soak-results` artifact retains `drill.jsonl`, `notifications.jsonl` and `alerts.json` for 14 days.
 
 For a retained cluster, set `LAB_KUBECONFIG` to its temporary kubeconfig path and run these commands from separate terminals. The UI shows current alerts. The notification log preserves resolved events as well.
 
