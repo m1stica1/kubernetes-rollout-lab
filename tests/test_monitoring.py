@@ -87,8 +87,8 @@ class ProvisioningTests(unittest.TestCase):
         saved = {"/dashboards/uid/" + doc["uid"]: {"dashboard": doc} for doc in docs}
         with patch.object(api, "get", side_effect=saved.__getitem__):
             queries = api.dashboards()
-            self.assertEqual(len(queries), 38)
-            self.assertEqual(len({(q[0], q[1]) for q in queries}), 17)
+            self.assertEqual(len(queries), 58)
+            self.assertEqual(len({(q[0], q[1]) for q in queries}), 27)
             docs[0]["panels"][0]["targets"][0]["expr"] = "vector(0)"
             with self.assertRaisesRegex(ValueError, "query drift"):
                 api.dashboards()

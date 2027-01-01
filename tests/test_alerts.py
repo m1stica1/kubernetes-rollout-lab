@@ -19,7 +19,7 @@ class AlertConfigTests(unittest.TestCase):
         configs = {k: yaml.safe_load(v) for obj in items if obj["kind"] == "ConfigMap"
                    for k, v in obj["data"].items()}
         prom = configs["prometheus.yml"]
-        self.assertEqual(prom["rule_files"], ["/etc/prometheus/alerts.yml"])
+        self.assertEqual(prom["rule_files"], ["/etc/prometheus/alerts.yml", "/etc/prometheus/slo.yml"])
         self.assertEqual(prom["alerting"]["alertmanagers"],
                          [{"static_configs": [{"targets": ["alertmanager:9093"]}]}])
         self.assertEqual({j["job_name"]: j["static_configs"][0]["targets"]

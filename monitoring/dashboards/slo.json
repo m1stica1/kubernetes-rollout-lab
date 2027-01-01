@@ -1,0 +1,559 @@
+{
+  "uid": "rollout-slo",
+  "title": "Rollout SLO",
+  "description": "Measured Service reliability and request-based error budgets for this soak. The lower plots show the independent HTTP fault drill.",
+  "tags": ["kubernetes","rollout-lab","soak","slo"],
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "utc",
+  "editable": false,
+  "refresh": "5s",
+  "graphTooltip": 1,
+  "time": {"from":"now-10m","to":"now"},
+  "links": [
+    {
+      "type": "link",
+      "title": "Service and latency",
+      "url": "/d/rollout-service/rollout-service",
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Node and Pod resources",
+      "url": "/d/rollout-resources/rollout-resources",
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Correct responses · SLO ≥ 99.9%",
+      "description": "Fraction of measured Service requests returning HTTP 200 with a valid body and the expected version since the soak began.",
+      "gridPos": {"x":0,"y":0,"w":6,"h":4},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 5,
+          "color": {"mode":"thresholds"},
+          "thresholds": {"mode":"absolute","steps":[{"value":null,"color":"red"},{"value":0.999,"color":"green"}]}
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rollout:slo_ratio{job=\"rollout\",slo=\"availability\"}",
+          "legendFormat": "Correct responses · SLO ≥ 99.9%",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Availability budget left",
+      "description": "Unused share of the 0.1% availability budget for the measured Service since the soak began. Negative values mean the budget is overdrawn.",
+      "gridPos": {"x":6,"y":0,"w":6,"h":4},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 3,
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{"value":null,"color":"red"},{"value":0,"color":"orange"},{"value":0.1,"color":"green"}]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rollout:budget_remaining_ratio{job=\"rollout\",slo=\"availability\"}",
+          "legendFormat": "Availability budget left",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Within 10 ms · SLO ≥ 99%",
+      "description": "Fraction of all measured Service requests completed in 10 ms or less since the soak began. The latency objective includes every status code.",
+      "gridPos": {"x":12,"y":0,"w":6,"h":4},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 5,
+          "color": {"mode":"thresholds"},
+          "thresholds": {"mode":"absolute","steps":[{"value":null,"color":"red"},{"value":0.99,"color":"green"}]}
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rollout:slo_ratio{job=\"rollout\",slo=\"latency\"}",
+          "legendFormat": "Within 10 ms · SLO ≥ 99%",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Latency budget left",
+      "description": "Unused share of the 1% latency budget for the measured Service since the soak began. Negative values mean the budget is overdrawn.",
+      "gridPos": {"x":18,"y":0,"w":6,"h":4},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 3,
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{"value":null,"color":"red"},{"value":0,"color":"orange"},{"value":0.1,"color":"green"}]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rollout:budget_remaining_ratio{job=\"rollout\",slo=\"latency\"}",
+          "legendFormat": "Latency budget left",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Service · availability burn rate",
+      "description": "Measured Service only. The fast pair uses 10 s and 60 s above 14.4×. The slow pair uses 30 s and 180 s above 6×. Both windows in a pair must cross the threshold. A burn rate of 1× means 0.1% of requests failed.",
+      "gridPos": {"x":0,"y":4,"w":12,"h":6},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:×",
+          "decimals": 3,
+          "color": {"mode":"fixed","fixedColor":"#26B9C9"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 5,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"off"},
+            "axisSoftMax": 0.01
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {"id":"byName","options":"Fast · 60 s"},
+            "properties": [
+              {"id":"color","value":{"mode":"fixed","fixedColor":"#5794F2"}},
+              {"id":"custom.lineStyle","value":{"fill":"dash","dash":[6,4]}}
+            ]
+          },
+          {
+            "matcher": {"id":"byName","options":"Slow · 30 s"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#FFAC4A"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Slow · 180 s"},
+            "properties": [
+              {"id":"color","value":{"mode":"fixed","fixedColor":"#B877E8"}},
+              {"id":"custom.lineStyle","value":{"fill":"dash","dash":[6,4]}}
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":[]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rollout:burn_rate{job=\"rollout\",slo=\"availability\",window=\"10s\"}",
+          "legendFormat": "Fast · 10 s",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "rollout:burn_rate{job=\"rollout\",slo=\"availability\",window=\"60s\"}",
+          "legendFormat": "Fast · 60 s",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "rollout:burn_rate{job=\"rollout\",slo=\"availability\",window=\"30s\"}",
+          "legendFormat": "Slow · 30 s",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "expr": "rollout:burn_rate{job=\"rollout\",slo=\"availability\",window=\"180s\"}",
+          "legendFormat": "Slow · 180 s",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Service · latency burn rate",
+      "description": "Measured Service only. The fast pair uses 10 s and 60 s above 14.4×. The slow pair uses 30 s and 180 s above 6×. Both windows in a pair must cross the threshold. A burn rate of 1× means 1% of requests took more than 10 ms.",
+      "gridPos": {"x":12,"y":4,"w":12,"h":6},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:×",
+          "decimals": 3,
+          "color": {"mode":"fixed","fixedColor":"#26B9C9"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 5,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"off"},
+            "axisSoftMax": 0.01
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {"id":"byName","options":"Fast · 60 s"},
+            "properties": [
+              {"id":"color","value":{"mode":"fixed","fixedColor":"#5794F2"}},
+              {"id":"custom.lineStyle","value":{"fill":"dash","dash":[6,4]}}
+            ]
+          },
+          {
+            "matcher": {"id":"byName","options":"Slow · 30 s"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#FFAC4A"}}]
+          },
+          {
+            "matcher": {"id":"byName","options":"Slow · 180 s"},
+            "properties": [
+              {"id":"color","value":{"mode":"fixed","fixedColor":"#B877E8"}},
+              {"id":"custom.lineStyle","value":{"fill":"dash","dash":[6,4]}}
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":[]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rollout:burn_rate{job=\"rollout\",slo=\"latency\",window=\"10s\"}",
+          "legendFormat": "Fast · 10 s",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "rollout:burn_rate{job=\"rollout\",slo=\"latency\",window=\"60s\"}",
+          "legendFormat": "Fast · 60 s",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "rollout:burn_rate{job=\"rollout\",slo=\"latency\",window=\"30s\"}",
+          "legendFormat": "Slow · 30 s",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "expr": "rollout:burn_rate{job=\"rollout\",slo=\"latency\",window=\"180s\"}",
+          "legendFormat": "Slow · 180 s",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Drill · availability · fast burn > 14.4×",
+      "description": "Isolated HTTP drill only. Both the 10 s and 60 s burn rates must exceed 14.4×. The alert waits for the full 60 s window. A burn rate of 1× means 0.1% of requests failed.",
+      "gridPos": {"x":0,"y":10,"w":12,"h":6},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:×",
+          "decimals": 1,
+          "color": {"mode":"fixed","fixedColor":"#26B9C9"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"dashed"},
+            "axisSoftMax": 17.28
+          },
+          "min": 0,
+          "thresholds": {"mode":"absolute","steps":[{"value":null,"color":"transparent"},{"value":14.4,"color":"red"}]}
+        },
+        "overrides": [
+          {
+            "matcher": {"id":"byName","options":"60 s"},
+            "properties": [
+              {"id":"color","value":{"mode":"fixed","fixedColor":"#5794F2"}},
+              {"id":"custom.lineStyle","value":{"fill":"dash","dash":[6,4]}}
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":["max"]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rollout:burn_rate{job=\"rollout-drill\",slo=\"availability\",window=\"10s\"}",
+          "legendFormat": "10 s",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "rollout:burn_rate{job=\"rollout-drill\",slo=\"availability\",window=\"60s\"}",
+          "legendFormat": "60 s",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Drill · latency · fast burn > 14.4×",
+      "description": "Isolated HTTP drill only. Both the 10 s and 60 s burn rates must exceed 14.4×. The alert waits for the full 60 s window. A burn rate of 1× means 1% of requests took more than 10 ms.",
+      "gridPos": {"x":12,"y":10,"w":12,"h":6},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:×",
+          "decimals": 1,
+          "color": {"mode":"fixed","fixedColor":"#26B9C9"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"dashed"},
+            "axisSoftMax": 17.28
+          },
+          "min": 0,
+          "thresholds": {"mode":"absolute","steps":[{"value":null,"color":"transparent"},{"value":14.4,"color":"red"}]}
+        },
+        "overrides": [
+          {
+            "matcher": {"id":"byName","options":"60 s"},
+            "properties": [
+              {"id":"color","value":{"mode":"fixed","fixedColor":"#5794F2"}},
+              {"id":"custom.lineStyle","value":{"fill":"dash","dash":[6,4]}}
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":["max"]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rollout:burn_rate{job=\"rollout-drill\",slo=\"latency\",window=\"10s\"}",
+          "legendFormat": "10 s",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "rollout:burn_rate{job=\"rollout-drill\",slo=\"latency\",window=\"60s\"}",
+          "legendFormat": "60 s",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Drill · availability · slow burn > 6×",
+      "description": "Isolated HTTP drill only. Both the 30 s and 180 s burn rates must exceed 6×. The alert waits for the full 180 s window. A burn rate of 1× means 0.1% of requests failed.",
+      "gridPos": {"x":0,"y":16,"w":12,"h":6},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:×",
+          "decimals": 1,
+          "color": {"mode":"fixed","fixedColor":"#FFAC4A"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"dashed"},
+            "axisSoftMax": 7.199999999999999
+          },
+          "min": 0,
+          "thresholds": {"mode":"absolute","steps":[{"value":null,"color":"transparent"},{"value":6,"color":"red"}]}
+        },
+        "overrides": [
+          {
+            "matcher": {"id":"byName","options":"180 s"},
+            "properties": [
+              {"id":"color","value":{"mode":"fixed","fixedColor":"#B877E8"}},
+              {"id":"custom.lineStyle","value":{"fill":"dash","dash":[6,4]}}
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":["max"]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rollout:burn_rate{job=\"rollout-drill\",slo=\"availability\",window=\"30s\"}",
+          "legendFormat": "30 s",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "rollout:burn_rate{job=\"rollout-drill\",slo=\"availability\",window=\"180s\"}",
+          "legendFormat": "180 s",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Drill · latency · slow burn > 6×",
+      "description": "Isolated HTTP drill only. Both the 30 s and 180 s burn rates must exceed 6×. The alert waits for the full 180 s window. A burn rate of 1× means 1% of requests took more than 10 ms.",
+      "gridPos": {"x":12,"y":16,"w":12,"h":6},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:×",
+          "decimals": 1,
+          "color": {"mode":"fixed","fixedColor":"#FFAC4A"},
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "lineInterpolation": "stepAfter",
+            "spanNulls": false,
+            "thresholdsStyle": {"mode":"dashed"},
+            "axisSoftMax": 7.199999999999999
+          },
+          "min": 0,
+          "thresholds": {"mode":"absolute","steps":[{"value":null,"color":"transparent"},{"value":6,"color":"red"}]}
+        },
+        "overrides": [
+          {
+            "matcher": {"id":"byName","options":"180 s"},
+            "properties": [
+              {"id":"color","value":{"mode":"fixed","fixedColor":"#B877E8"}},
+              {"id":"custom.lineStyle","value":{"fill":"dash","dash":[6,4]}}
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true,"calcs":["max"]},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rollout:burn_rate{job=\"rollout-drill\",slo=\"latency\",window=\"30s\"}",
+          "legendFormat": "30 s",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "rollout:burn_rate{job=\"rollout-drill\",slo=\"latency\",window=\"180s\"}",
+          "legendFormat": "180 s",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "datasource": {"type":"prometheus","uid":"rollout-prom"}
+    }
+  ]
+}

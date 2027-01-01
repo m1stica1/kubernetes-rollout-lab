@@ -19,6 +19,7 @@ else:
 SECOND = 1_000_000
 SECONDS = 600
 CYCLES = 5
+LATENCY_LIMIT_US = 10_000
 
 
 def phases(cycles=CYCLES):
@@ -117,6 +118,18 @@ def client_rows(path, client, times, start, end, clients, failures):
     clients[client] = dict(total=total, measured=measured, max_gap_us=gap, rates=rates)
 
 
+def budget(requests, bad, requests_per_miss):
+    """Keep fractional budget usage separate from the count of allowed misses."""
+    allowed = requests // requests_per_miss
+    burn = bad * requests_per_miss / requests if requests else None
+    return dict(requests=requests, good=requests-bad, bad=bad,
+                target=1 - 1 / requests_per_miss,
+                sli=(requests-bad) / requests if requests else None,
+                allowed_bad=allowed, remaining_bad=allowed-bad,
+                remaining_ratio=1 - burn if requests else None, burn_rate=burn,
+                met=requests > 0 and bad <= allowed)
+
+
 class Stats:
     def __init__(self):
         self.versions = Counter()
@@ -128,6 +141,12 @@ class Stats:
         self.errors += not ok
         self.versions[row["version"]] += 1
         self.latencies[row["elapsed_us"]] += 1
+
+    def slo(self):
+        # Latency counts all attempts, independently of status or version.
+        slow = sum(n for us, n in self.latencies.items() if not 0 <= us <= LATENCY_LIMIT_US)
+        return {"availability": budget(self.count, self.errors, 1000),
+                "latency": budget(self.count, slow, 100)}
 
     def report(self, duration):
         result = dict(requests=self.count, errors=self.errors, versions=dict(self.versions),
@@ -184,6 +203,10 @@ def analyze(folder):
         bucket[row["version"]] += 1
         bucket["errors"] += not ok
     gap = max(gap, end-last)
+    slo = overall.slo()
+    for objective, result in slo.items():
+        if not result["met"]:
+            failures.append(f"{objective} SLO not met")
     if overall.errors or outside_errors:
         failures.append("Unexpected Service responses or failed connections")
     if gap > MAX_GAP_US:
@@ -211,7 +234,7 @@ def analyze(folder):
     return dict(status="failed" if failures else "passed", failures=failures, examples=examples,
                 start_us=start, target_rps=RPS, max_gap_us=gap, outside_window=outside,
                 outside_errors=outside_errors, min_second=min(rates), max_second=max(rates),
-                overall=overall.report(end-start), phases=details, clients=clients,
+                overall=overall.report(end-start), slo=slo, phases=details, clients=clients,
                 cycles={i: stats.report(durations[i]) for i, stats in cycles.items()})
 
 
@@ -224,6 +247,15 @@ def main(folder):
     for name, row in [*report["cycles"].items(), ("Total", report["overall"])]:
         lat = " | ".join(f"{row.get(k, 0)/1000:.3f}" for k in ("p50_us", "p95_us", "p99_us"))
         lines.append(f"| {name} | {row['requests']} | {row['rps']} | {row['errors']} | {lat} |")
+    lines.extend(["", "| Objective | SLO | SLI | Misses | Allowed | Remaining | Burn rate |",
+                  "|---|---:|---:|---:|---:|---:|---:|"])
+    for objective, label in (("availability", "Correct responses"), ("latency", "Within 10 ms")):
+        row = report["slo"][objective]
+        sli = f"{row['sli']:.6%}" if row["requests"] else "n/a"
+        burn = f"{row['burn_rate']:.6f}x" if row["requests"] else "n/a"
+        lines.append(f"| {label} | {row['target']:.1%} | {sli} | {row['bad']} | "
+                     f"{row['allowed_bad']} | {row['remaining_bad']} | {burn} |")
+    lines.append("")
     lines.extend("- " + error for error in report["failures"])
     print("\n".join(lines))
     if os.environ.get("GITHUB_STEP_SUMMARY"):

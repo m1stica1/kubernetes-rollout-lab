@@ -43,7 +43,7 @@ class Grafana:
 
     def dashboards(self):
         queries = []
-        for name in ("service", "resources"):
+        for name in ("service", "resources", "slo"):
             config = json.loads((DASHBOARDS / f"{name}.json").read_text(encoding="utf-8"))
             uid = config["uid"]
             live = self.get(f"/dashboards/uid/{uid}")["dashboard"]
@@ -66,7 +66,7 @@ def ready(api):
             queries = api.dashboards()
             require(api.scalar('up{job="rollout"}') == 1, "Scrape target not up")
             require(api.scalar("time() - rollout_snapshot_timestamp_seconds") < 6, "Stale exporter")
-            print(f"PASS: both Grafana dashboards provisioned, {len(queries)} queries, Prometheus scraping")
+            print(f"PASS: three Grafana dashboards provisioned, {len(queries)} queries, Prometheus scraping")
             return
         except (OSError, ValueError, KeyError) as error:
             if time.monotonic() >= deadline:

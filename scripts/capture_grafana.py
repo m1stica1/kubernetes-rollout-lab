@@ -59,7 +59,7 @@ def capture(port, folder, start, end):
                        "timeouts": {"pageLoad": 15000, "script": 5000}}
             result = command("session", {"capabilities": {"alwaysMatch": options}}, timeout=20)
             session = "session/" + result["sessionId"]
-            for name in ("service", "resources"):
+            for name in ("service", "resources", "slo"):
                 spec = json.loads((DASHBOARDS / f"{name}.json").read_text(encoding="utf-8"))
                 titles = [p["title"] for p in spec["panels"]]
                 url = f"http://127.0.0.1:{port}/d/{spec['uid']}/{spec['uid']}"
