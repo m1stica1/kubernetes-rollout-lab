@@ -259,15 +259,15 @@ The job summary shows the results by phase. The `kind-rollout` artifact includes
 
 <!-- ci:results:start -->
 
-[Run #43](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53215387143) **passed** on 2027-01-01 UTC at commit [`637d03e`](https://github.com/m1stica1/kubernetes-rollout-lab/commit/637d03eda5e60b40c52cc92bc8d9f77cc307ef52). [Workflow](.github/workflows/checks.yml)
+[Run #45](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53222862038) **passed** on 2027-01-02 UTC at commit [`074e915`](https://github.com/m1stica1/kubernetes-rollout-lab/commit/074e915f17da7888b62c2de88f9eafbc490200df). [Workflow](.github/workflows/checks.yml)
 
 `actions/checkout` v7.0.1 and `actions/setup-python` v7.1.0 ran on **Node.js 24**. The job logs contained no Node.js 20 deprecation warnings.
 
-The [Ubuntu 26.04 job](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53215387143/job/164793512211) passed `bash -n scripts/rollout.sh` and **all 155 tests** with Python 3.12.16 and PyYAML 6.0.3. The tests use loopback HTTP and Kubernetes API fixtures.
+The [Ubuntu 26.04 job](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53222862038/job/164817463278) passed `bash -n scripts/rollout.sh` and **all 180 tests** with Python 3.12.16 and PyYAML 6.0.3. The tests use loopback HTTP and Kubernetes API fixtures.
 
-The [live rollout job](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53215387143/job/164793599051) ran Kubernetes 1.37.0 with kind 0.33.0 and kubectl 1.37.0. **48/48 Service requests** returned the expected version (12 per phase, in order v1 → v2 → v2 → v2).
+The [live rollout job](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53222862038/job/164817570449) ran Kubernetes 1.37.0 with kind 0.33.0 and kubectl 1.37.0. **48/48 Service requests** returned the expected version (12 per phase, in order v1 → v2 → v2 → v2).
 
-The continuous test targeted 5000 requests per second and averaged **4998.22 requests/s** after startup. It counted 9975 cold-start attempts separately. From the first valid v1 response through rollback, **407799 requests completed with 0 errors** in 81.589 s. The p95 latency was **2 ms**. The longest gap between request starts across the run was 4 ms.
+The continuous test targeted 5000 requests per second and averaged **4999.81 requests/s** after startup. It counted 14270 cold-start attempts separately. From the first valid v1 response through rollback, **413698 requests completed with 0 errors** in 82.743 s. The p95 latency was **1 ms**. The longest gap between request starts across the run was 3 ms.
 
 The running v3 Pod returned **HTTP 503** on `/healthz` and stayed out of the ready endpoints. Both v2 replicas remained available. After `ProgressDeadlineExceeded`, the script explicitly rolled back to v2 and verified removal of the cluster, temporary kubeconfig and image tags.
 
