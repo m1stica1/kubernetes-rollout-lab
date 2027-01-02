@@ -1,9 +1,15 @@
 # Sourced by rollout.sh only after creating the private kind kubeconfig.
 install_mesh() {
   local archive="$tmp/istioctl.tar.gz"
+  local arch sha
+  case "$(uname -m)" in
+    x86_64) arch=amd64; sha=c227513cc33f90c84c303d50642eee987c3a9081a1a07ed8a989625503abc9e1 ;;
+    aarch64) arch=arm64; sha=6c264cd9f87c89d41caedaa42b36159ceebe7d41d8110ff140779311042258db ;;
+    *) echo "Unsupported Linux architecture" >&2; exit 2 ;;
+  esac
   curl -fsSL --retry 4 --max-time 150 -o "$archive" \
-    https://github.com/istio/istio/releases/download/1.32.2/istioctl-1.32.2-linux-amd64.tar.gz
-  echo "c227513cc33f90c84c303d50642eee987c3a9081a1a07ed8a989625503abc9e1  $archive" | sha256sum --check
+    "https://github.com/istio/istio/releases/download/1.32.2/istioctl-1.32.2-linux-$arch.tar.gz"
+  echo "$sha  $archive" | sha256sum --check
   tar -xzf "$archive" -C "$tmp" istioctl
   "$tmp/istioctl" install --kubeconfig "$config" --context "kind-$cluster" -y \
     --set profile=minimal --set values.global.proxy.resources.requests.cpu=25m \

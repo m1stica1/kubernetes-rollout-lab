@@ -76,6 +76,16 @@ class MeshTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "warm-up"):
             load.warm_pool(other.server_address)
 
+    def test_split_headers_and_two_replies_on_one_mesh_upstream(self):
+        server = self.server("v3")
+        with socket.create_connection(server.server_address, timeout=2) as sock:
+            sock.sendall(b"GET /version HTTP/1.1\r\nHost: demo\r\nContent-Len")
+            sock.sendall(b"gth: 0\r\n\r\nGET /healthz HTTP/1.1\r\nHost: demo\r\nConnection: close\r\n\r\n")
+            response = b"".join(iter(lambda: sock.recv(4096), b""))
+        self.assertIn(b"HTTP/1.1 200 OK", response)
+        self.assertIn(b"HTTP/1.1 503 Service Unavailable", response)
+        self.assertLess(response.index(b'"ok"'), response.index(b'"unhealthy"'))
+
     def test_fragmented_chunked_response_and_explicit_close(self):
         item = load.MeshExchange(0, "1-promote", 0)
         body = b'{"version":"v1","status":"ok"}'
