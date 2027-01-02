@@ -51,7 +51,7 @@ def values(metric, success):
     return results
 
 
-def audit_runs(items, promoted, aborted):
+def audit_runs(items, promoted, aborted, *, mesh=False):
     """Match the actual executed analyses to this Rollout, revision and step."""
     uid = promoted["metadata"]["uid"]
     good, bad = promoted["status"]["stableRS"], aborted["status"]["currentPodHash"]
@@ -70,7 +70,7 @@ def audit_runs(items, promoted, aborted):
     require(len(runs) == 6, "Expected four inline and two background runs")
     steps = []
     for i, weight in enumerate(WEIGHTS):
-        run = runs[good, "Step", str(i * 3 + 2)]
+        run = runs[good, "Step", str(i * 3 + (3 if mesh else 2))]
         status = run["status"]
         require(status["phase"] == "Successful" and
                 {a["name"]: a["value"] for a in run["spec"]["args"]}["weight"] == str(weight),
@@ -92,7 +92,7 @@ def audit_runs(items, promoted, aborted):
         require(run["status"]["phase"] == phase and metric["name"] == "v3-failures",
                 f"Unexpected {version} background result")
         samples = values(metric, version == "v2")
-        require(all(v == 0 for v in samples) if version == "v2" else samples[-1] >= 5,
+        require(all(v == 0 for v in samples) if version == "v2" else samples[-1] >= (175 if mesh else 5),
                 f"Missing {version} health evidence")
         health[version] = dict(run=run["metadata"]["name"], phase=phase,
                                measurements=len(samples), final_failures=samples[-1])

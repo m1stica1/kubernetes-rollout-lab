@@ -4,6 +4,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: AnalysisTemplate
 metadata:
   name: canary-gate
+  labels: {rollout-lab-template: traffic}
   namespace: rollout-lab
 spec:
   args:

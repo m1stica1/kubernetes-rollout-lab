@@ -1,0 +1,86 @@
+# Only the selected clients, health sampler and web Pods join the mesh.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: demo-load, namespace: rollout-lab}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: demo-web, namespace: rollout-lab}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: demo-probe, namespace: rollout-lab}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata: {name: demo-stable, namespace: rollout-lab}
+spec:
+  selector: {app: rollout-demo}
+  ports: [{name: http, port: 8080, targetPort: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: demo-canary, namespace: rollout-lab}
+spec:
+  selector: {app: rollout-demo}
+  ports: [{name: http, port: 8080, targetPort: 8080}]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: demo, namespace: rollout-lab}
+spec:
+  hosts: [demo.rollout-lab.svc.cluster.local]
+  gateways: [mesh]
+  http:
+    - name: primary
+      retries: {attempts: 0}
+      route:
+        - destination: {host: demo-stable, port: {number: 8080}}
+          weight: 100
+        - destination: {host: demo-canary, port: {number: 8080}}
+          weight: 0
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata: {name: demo-strict, namespace: rollout-lab}
+spec:
+  selector:
+    matchLabels: {app: rollout-demo}
+  mtls: {mode: STRICT}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: demo-stable, namespace: rollout-lab}
+spec:
+  host: demo-stable.rollout-lab.svc.cluster.local
+  trafficPolicy:
+    tls: {mode: ISTIO_MUTUAL}
+    connectionPool:
+      http: {h2UpgradePolicy: UPGRADE}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: demo-canary, namespace: rollout-lab}
+spec:
+  host: demo-canary.rollout-lab.svc.cluster.local
+  trafficPolicy:
+    tls: {mode: ISTIO_MUTUAL}
+    connectionPool:
+      http: {h2UpgradePolicy: UPGRADE}
+---
+# The lab checks the destination's authenticated identity and response code.
+# Avoid collecting the same HTTP metrics again in the ten client proxies.
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata: {name: load-client-metrics, namespace: rollout-lab}
+spec:
+  selector:
+    matchLabels: {app: rollout-lab-client}
+  metrics:
+    - providers: [{name: prometheus}]
+      overrides:
+        - match: {metric: ALL_METRICS, mode: CLIENT}
+          disabled: true

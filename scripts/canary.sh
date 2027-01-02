@@ -1,9 +1,9 @@
-# Sourced only by rollout.sh --canary after the private kind cluster is ready.
+# Shared Argo installation for the private kind cluster.
 argo() {
   python3 -u scripts/argo_canary.py "$1" "$image" "$config" "$load_dir" "$grafana_port"
 }
 
-install_canary() {
+install_argo() {
   local manifest="$tmp/install.yaml"
   curl -fsSL --retry 4 --max-time 120 -o "$manifest" \
     https://github.com/argoproj/argo-rollouts/releases/download/v1.11.0/install.yaml
@@ -14,6 +14,10 @@ install_canary() {
   k wait --for=condition=Established --timeout=90s \
     crd/{rollouts,analysistemplates,analysisruns}.argoproj.io
   k -n argo-rollouts rollout status deployment/argo-rollouts --timeout=180s
+}
+
+install_canary() {
+  install_argo
   sed "s|rollout-lab:v1|$image:v1|g" manifests/canary.yaml | k apply -f -
   argo initial
 }

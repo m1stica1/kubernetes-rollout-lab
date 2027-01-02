@@ -6,11 +6,11 @@ on:
       scenario:
         description: Release strategy
         type: choice
-        options: [deployment, canary]
+        options: [deployment, canary, istio]
         default: deployment
         required: true
   push:
-    branches: ['soak/**', 'canary/**']
+    branches: ['soak/**', 'canary/**', 'istio/**']
     paths:
       - '.github/workflows/soak.yml'
       - 'scripts/**'
@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   soak:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (inputs.scenario == 'istio' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/istio/'))) && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 26
     env:
       KIND_EXPERIMENTAL_PROVIDER: docker
@@ -44,21 +44,32 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/lab-bin"
           cd "$RUNNER_TEMP/lab-bin"
+          case "$(uname -m)" in
+            x86_64)
+              arch=amd64
+              kind_sha=aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+              kubectl_sha=6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f
+              ;;
+            aarch64)
+              arch=arm64
+              kind_sha=20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2
+              kubectl_sha=922df28df248cc00a9e025f947704f1d1482de64ece54cfe57e61f19eaf1eef3
+              ;;
+            *) exit 2 ;;
+          esac
           curl -fsSL --retry 4 --max-time 120 -o kind \
-            https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+            "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-$arch"
           curl -fsSL --retry 4 --max-time 120 -o kubectl \
-            https://dl.k8s.io/release/v1.37.0/bin/linux/amd64/kubectl
-          sha256sum --check <<'CHECKSUMS'
-          aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind
-          6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f  kubectl
-          CHECKSUMS
+            "https://dl.k8s.io/release/v1.37.0/bin/linux/$arch/kubectl"
+          echo "$kind_sha  kind" | sha256sum --check
+          echo "$kubectl_sha  kubectl" | sha256sum --check
           chmod +x kind kubectl
           echo "$PWD" >> "$GITHUB_PATH"
       - name: Exercise release strategy at 5000 requests per second for 10 minutes
         shell: bash
         env:
           LOAD_DIR: ${{ runner.temp }}/soak
-          SCENARIO: ${{ inputs.scenario || (startsWith(github.ref, 'refs/heads/canary/') && 'canary' || 'deployment') }}
+          SCENARIO: ${{ inputs.scenario || (startsWith(github.ref, 'refs/heads/istio/') && 'istio' || '') || (startsWith(github.ref, 'refs/heads/canary/') && 'canary' || 'deployment') }}
           CAPTURE_GRAFANA: "1"
         run: |
           set -euo pipefail
@@ -66,10 +77,15 @@ jobs:
           case "$SCENARIO" in
             deployment) mode=--soak ;;
             canary) mode=--canary ;;
+            istio) mode=--istio ;;
             *) exit 2 ;;
           esac
           KEEP_CLUSTER=0 bash scripts/rollout.sh "$mode" 2>&1 | tee "$LOAD_DIR/rollout.log"
-          if [[ $mode == --canary ]]; then
+          if [[ $mode == --istio ]]; then
+            grep -q '^PASS: Istio verified' "$LOAD_DIR/rollout.log"
+            test -s "$LOAD_DIR/traffic.json"
+            test -s "$LOAD_DIR/mesh-report.json"
+          elif [[ $mode == --canary ]]; then
             grep -q '^PASS: Argo verified' "$LOAD_DIR/rollout.log"
             test -s "$LOAD_DIR/traffic.json"
           else
@@ -88,6 +104,7 @@ jobs:
           path: |
             ${{ runner.temp }}/soak/soak.json
             ${{ runner.temp }}/soak/argo-*.json
+            ${{ runner.temp }}/soak/mesh-*.json
             ${{ runner.temp }}/soak/stages.json
             ${{ runner.temp }}/soak/traffic.json
             ${{ runner.temp }}/soak/rollbacks.jsonl

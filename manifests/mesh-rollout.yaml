@@ -1,0 +1,107 @@
+# A separate health contract lets the faulty canary receive real traffic.
+# 175 verified HTTP 503s at five probes/s gives a 35-second observation period.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata: {name: mesh-health, namespace: rollout-lab}
+spec:
+  measurementRetention:
+    - {metricName: v3-failures, limit: 150}
+  metrics:
+    - name: v3-failures
+      interval: 5s
+      failureLimit: 0
+      successCondition: len(result) == 1 && result[0] >= 0 && result[0] < 175
+      provider:
+        prometheus:
+          address: http://prometheus.rollout-lab.svc.cluster.local:9090
+          query: |
+            rollout_release_v3_failures{job="rollout"}
+              and (up{job="rollout"} == 1)
+              and ((time() - rollout_release_last_timestamp_seconds{job="rollout"} >= 0) < 6)
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata: {name: demo, namespace: rollout-lab}
+spec:
+  replicas: 2
+  minReadySeconds: 2
+  revisionHistoryLimit: 3
+  progressDeadlineSeconds: 600
+  progressDeadlineAbort: false
+  analysis:
+    successfulRunHistoryLimit: 10
+    unsuccessfulRunHistoryLimit: 5
+  strategy:
+    canary:
+      maxUnavailable: 0
+      maxSurge: 2
+      scaleDownDelaySeconds: 20
+      abortScaleDownDelaySeconds: 12
+      stableService: demo-stable
+      canaryService: demo-canary
+      trafficRouting:
+        istio:
+          virtualService:
+            name: demo
+            routes: [primary]
+      analysis:
+        templates: [{templateName: mesh-health}]
+      steps:
+        - setCanaryScale: {replicas: 2}
+        - setWeight: 5
+        - pause: {duration: 65s}
+        - analysis:
+            templates: [{templateName: canary-gate}]
+            args: [{name: weight, value: "5"}]
+        - setWeight: 25
+        - pause: {duration: 65s}
+        - analysis:
+            templates: [{templateName: canary-gate}]
+            args: [{name: weight, value: "25"}]
+        - setWeight: 50
+        - pause: {duration: 65s}
+        - analysis:
+            templates: [{templateName: canary-gate}]
+            args: [{name: weight, value: "50"}]
+        - setWeight: 100
+        - pause: {duration: 65s}
+        - analysis:
+            templates: [{templateName: canary-gate}]
+            args: [{name: weight, value: "100"}]
+  selector:
+    matchLabels: {app: rollout-demo}
+  template:
+    metadata:
+      labels:
+        app: rollout-demo
+        version: v1
+        sidecar.istio.io/inject: "true"
+    spec:
+      serviceAccountName: demo-web
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: web
+          image: rollout-lab:v1
+          imagePullPolicy: Never
+          command: ["python", "/app/app.py", "--host", "0.0.0.0", "--mesh"]
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8080}
+            periodSeconds: 2
+            timeoutSeconds: 1
+          resources:
+            requests: {cpu: 150m, memory: 32Mi}
+            limits: {cpu: 1000m, memory: 128Mi}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}

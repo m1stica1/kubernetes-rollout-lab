@@ -26,13 +26,17 @@ def configure(args):
     """Only the runner can switch targets, via kubectl exec after Pod checks."""
     if args == ["baseline"]:
         cycle, host = 0, "demo"
+    elif args == ["mesh-stable"]:
+        cycle, host = 0, "demo-stable.rollout-lab.svc.cluster.local"
+    elif args == ["mesh-canary"]:
+        cycle, host = 1, "demo-canary.rollout-lab.svc.cluster.local"
     elif len(args) == 3 and args[0] == "candidate" and args[1] in ("1", "2", "3", "4", "5"):
         address = ipaddress.ip_address(args[2])
         if "%" in args[2] or not any(address in net for net in PRIVATE):
             raise ValueError("Expected a private Pod IP")
         cycle, host = int(args[1]), str(address)
     else:
-        raise ValueError("Expected baseline or candidate <cycle> <private Pod IP>")
+        raise ValueError("Unknown release probe target")
     tmp = TARGET.with_suffix(".tmp")
     tmp.write_text(json.dumps(dict(cycle=cycle, host=host)), encoding="utf-8")
     tmp.replace(TARGET)

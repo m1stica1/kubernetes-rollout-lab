@@ -2,14 +2,16 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
+from email.utils import formatdate
 from io import BytesIO
 import json
+import selectors
 import signal
 import socket
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Event
 
 
 class LabHTTPServer(ThreadingHTTPServer):
@@ -57,6 +59,83 @@ class LabHTTPServer(ThreadingHTTPServer):
         self.workers.shutdown()
 
 
+class MeshHTTPServer(ThreadingHTTPServer):
+    """Serve the mesh's short, bodyless GETs on one event loop per replica."""
+    request_queue_size = 512
+
+    def __init__(self, address, handler, serving, health):
+        super().__init__(address, handler)
+        self.stopped = Event()
+        self.routes = {b"/": health, b"/healthz": health, b"/version": serving, b"/readyz": serving}
+
+    @staticmethod
+    @lru_cache(maxsize=12)
+    def reply(code, body, second):
+        date = formatdate(second, usegmt=True)
+        return (f"HTTP/1.1 {code} {BaseHTTPRequestHandler.responses[code][0]}\r\n"
+                f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+                f"Cache-Control: no-store\r\nDate: {date}\r\n\r\n").encode() + body
+
+    def shutdown(self):
+        self.stopped.set()
+
+    def serve_forever(self, poll_interval=0.25):
+        # The proxy pools connections. An idle upstream connection must not
+        # reserve a thread or make a busy replica wait for another request.
+        self.socket.setblocking(False)
+        pool = selectors.DefaultSelector()
+        pool.register(self.socket, selectors.EVENT_READ)
+        try:
+            while not self.stopped.is_set():
+                for key, _ in pool.select(poll_interval):
+                    sock = key.fileobj
+                    if sock is self.socket:
+                        conn, _ = sock.accept()
+                        conn.setblocking(False)
+                        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        pool.register(conn, selectors.EVENT_READ, b"")
+                        continue
+                    try:
+                        data = sock.recv(16384)
+                        if data and self.respond(pool, sock, key.data + data):
+                            continue
+                    except OSError:
+                        pass
+                    pool.unregister(sock)
+                    sock.close()
+        finally:
+            for key in list(pool.get_map().values()):
+                if key.fileobj is not self.socket:
+                    key.fileobj.close()
+            pool.close()
+
+    def respond(self, pool, sock, data):
+        while data:
+            head, sep, data = data.partition(b"\r\n\r\n")
+            if len(head) > 16384:
+                return False
+            if not sep:
+                pool.modify(sock, selectors.EVENT_READ, head)
+                return True
+            request, _, headers = head.partition(b"\r\n")
+            parts = request.split()
+            if len(parts) != 3 or parts[0] != b"GET" or parts[2] != b"HTTP/1.1":
+                return False
+            fields = headers.lower()
+            if b"transfer-encoding:" in fields or b"content-length:" in fields:
+                for line in fields.split(b"\r\n"):
+                    if line.startswith(b"transfer-encoding:") or (
+                            line.startswith(b"content-length:") and line.split(b":", 1)[1].strip() != b"0"):
+                        return False
+            code, body = self.routes.get(parts[1], (404, b'{"error":"not found"}'))
+            sock.sendall(self.reply(code, body, int(time.time())))
+            if b"connection: close" in fields:
+                return False
+        if pool.get_key(sock).data:
+            pool.modify(sock, selectors.EVENT_READ, b"")
+        return True
+
+
 def load_release(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("version"), str) or not data["version"]:
@@ -66,7 +145,7 @@ def load_release(path):
     return data
 
 
-def make_server(host, port, manifest):
+def make_server(host, port, manifest, *, mesh=False):
     # Each read-only image carries one release. A new Pod loads a new manifest.
     try:
         release = load_release(manifest)
@@ -74,11 +153,18 @@ def make_server(host, port, manifest):
         status = 200 if healthy else 503
         body = json.dumps({"version": release["version"],
                            "status": "ok" if healthy else "unhealthy"}).encode()
+        # A routable canary can fail a deeper health check. In the Istio
+        # experiment only, v3 still serves valid traffic during that fault.
+        serving = status, body
+        if mesh and release["version"] == "v3":
+            serving = 200, b'{"version":"v3","status":"ok"}'
     except (OSError, ValueError):
         status, body = 503, b'{"status":"unavailable"}'
+        serving = status, body
 
     class Handler(BaseHTTPRequestHandler):
-        timeout = 1
+        protocol_version = "HTTP/1.1" if mesh else "HTTP/1.0"
+        timeout = 90 if mesh else 1
         wbufsize = 4096
 
         def do_GET(self):
@@ -97,6 +183,9 @@ def make_server(host, port, manifest):
 
         def log_message(self, *_):
             pass
+
+    if mesh:
+        return MeshHTTPServer((host, port), Handler, serving, (status, body))
 
     class BufferedHandler(Handler):
         def setup(self):
@@ -124,6 +213,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--manifest", default="release.json")
+    parser.add_argument("--mesh", action="store_true", help="Use the Istio experiment's readiness and HTTP/1.1")
     args = parser.parse_args()
     # As PID 1 in the Pod, explicitly handle SIGTERM after preStop has drained
     # Service routing. The context manager waits for remaining worker requests.
@@ -131,7 +221,7 @@ def main():
         raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, terminate)
-    with make_server(args.host, args.port, args.manifest) as server:
+    with make_server(args.host, args.port, args.manifest, mesh=args.mesh) as server:
         print(f"Listening on {args.host}:{server.server_port}", flush=True)
         server.serve_forever()
 
