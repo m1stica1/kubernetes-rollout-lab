@@ -4,11 +4,11 @@
 
 What happens when a new Pod starts but fails its readiness probe? This AI-assisted learning lab rolls out three releases in a local kind cluster. An in-cluster client compares the failing Pod’s health response with the version clients receive through the Service.
 
-[Architecture](#architecture) · [Argo canary](#canary-deployment) · [Continuous load](#continuous-load) · [Monitoring](#prometheus-and-grafana) · [Alerts](#alertmanager) · [SLOs](#slos-and-error-budgets) · [Auto rollback](#automatic-rollback) · [Ten-minute soak](#ten-minute-soak-test) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
+[Architecture](#architecture) · [Istio and mTLS](#istio-service-mesh) · [Argo canary](#canary-deployment) · [Continuous load](#continuous-load) · [Monitoring](#prometheus-and-grafana) · [Alerts](#alertmanager) · [SLOs](#slos-and-error-budgets) · [Auto rollback](#automatic-rollback) · [Ten-minute soak](#ten-minute-soak-test) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations)
 
 ## Architecture
 
-The diagram shows the Deployment scenario. The [canary architecture](docs/canary.md) uses Argo Rollouts with the same Service, clients and Prometheus metrics.
+The diagram shows the Deployment scenario. The [canary architecture](docs/canary.md) uses Argo Rollouts with the same Service, clients and Prometheus metrics. The [Istio architecture](docs/istio.md) moves traffic control to Envoy and verifies workload mTLS.
 
 <a name="design-decisions"></a>
 
@@ -37,6 +37,16 @@ The [workload manifest](manifests/workload.yaml) gives the Deployment two replic
 - **Soak rollback.** [The controller](scripts/burn_rollback.py) requires a fresh candidate alert, matching live measurements and an unchanged deployment generation. The ten-minute test exercises this path five times.
 - **Standard rollback.** In the shorter check Kubernetes reports the stalled rollout after a 45-second progress deadline. The [runner](scripts/rollout.sh) checks [Deployment status](scripts/check_state.py) and [Pod and EndpointSlice data](scripts/check_candidate.py) before explicitly running `kubectl rollout undo`. The Deployment controller does not initiate the rollback.
 
+## Istio service mesh
+
+[Soak #12](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53220516010) tested Argo Rollouts with **Istio 1.32.2** on a single ARM64 kind node. Two stable and two canary Pods served the release. Envoy shifted v2 traffic through **5% → 25% → 50% → 100%**. The client replay measured **4.885%, 25.006%, 50.057% and 100%** in the four steady windows.
+
+![Traffic received by each version and the observed route rollback](evidence/istio-53220516010.svg)
+
+The 600-second test recorded **3,000,001 requests at 5,000.002 requests/s**, zero incorrect responses and 4.764 ms p99. During the failure phase of the same run, v3 served 5.010% of requests while its deeper health check returned HTTP 503. Argo automatically restored 100% routing to v2. The last request served by v3 started 8.923 seconds after the observer saw zero weight. All 716,095 requests after verified recovery returned v2.
+
+Destination Envoy samples confirmed **971,625 mTLS responses** and **40 rejected plaintext checks** on active backends. [Architecture and rollback timing](docs/istio.md) · [Measured results](evidence/istio-53220516010.json) · [Run the mesh test](docs/istio.md#how-to-run)
+
 ## Canary deployment
 
 [Soak #7](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/53213174404) verified an Argo Rollouts release from v1 to v2 under continuous load. The four target weights were **5% → 25% → 50% → 100%**. The clients measured **5.041% → 25.013% → 50.162% → 100%** v2 responses in separate 36-second windows. All four Prometheus analyses passed. Argo then aborted the unhealthy v3 release while all 20 ready endpoints continued serving v2.
@@ -47,7 +57,7 @@ The 600-second test targeted 5,000 requests/s and averaged **4,998.158 requests/
 
 ## Continuous load
 
-Ten [clients](scripts/continuous_load.py) target **5,000 requests per second** in total. Each Pod resolves the Service once, then sends 500 requests/s to `/version` over fresh TCP connections. Each request has a one-second deadline and no retries. Each client permits up to 640 requests in flight, records actual start times and recovers up to 50 ms of scheduling delays gradually.
+Ten [clients](scripts/continuous_load.py) target **5,000 requests per second** in total. In the Deployment and basic canary scenarios each Pod resolves the Service once, then sends 500 requests/s to `/version` over fresh TCP connections. Each request has a one-second deadline and no retries. Each client permits up to 640 requests in flight, records actual start times and recovers up to 50 ms of scheduling delays gradually.
 
 Each Pod has its own IP and cycles through 50,000 source ports (4096–54095). At 500 requests/s per Pod, a source address and port pair repeats after 100 seconds. The clients use the range 54096–65535 for automatically allocated ports, keeping separate probes outside the load pool.
 
@@ -55,7 +65,7 @@ The first ready replica can receive the entire load before its peer joins the Se
 
 The [first 5,000 requests/s trial](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52951421001) timed out before rollback. The [second trial](https://github.com/m1stica1/kubernetes-rollout-lab/actions/runs/52952581441) stalled during v1. The web CPU request increased from 20m to 350m per replica to give the servers more scheduling weight alongside the ten clients. The CPU limit stayed at 1 per replica.
 
-The [server](app.py) reads its immutable release manifest at startup. On Linux it handles complete GET requests immediately and delegates incomplete headers to eight workers. Within a single second, identical GETs can reuse an HTTP response rendered by that replica. Each new Pod has its own cache with at most 32 entries. The clients use nonblocking sockets, reuse parsing results only for identical response bytes and batch up to 32 completed log entries per write. Every request still opens a new connection and reads its own response.
+The [server](app.py) reads its immutable release manifest at startup. On Linux it handles complete GET requests immediately and delegates incomplete headers to eight workers. Within a single second, identical GETs can reuse an HTTP response rendered by that replica. Each new Pod has its own cache with at most 32 entries. The clients use nonblocking sockets, reuse parsing results only for identical response bytes and batch up to 32 completed log entries per write. In these scenarios every request opens a new connection and reads its own response. The mesh workload uses persistent HTTP/1.1 connections and the same per-request validation.
 
 The runner limits [conntrack TIME_WAIT](https://docs.kernel.org/networking/nf_conntrack-sysctl.html) to 20 seconds inside the dedicated kind node's network namespace. At the target rate, 20 seconds represents roughly 100,000 closed connections. The job logs the original setting, table capacity and final count. The setting lasts until the temporary node is removed.
 
@@ -130,7 +140,13 @@ Ten clients started **3,000,000 requests in 600 seconds** at 5000.000 requests/s
 
 ## Ten-minute soak test
 
-The default `deployment` scenario exercises five guarded rollbacks. Choose [`canary`](docs/canary.md) for a staged v2 release and an Argo-driven abort of v3.
+Select a release strategy when starting the workflow.
+
+| Scenario | Local flag | Traffic control and failure test |
+| --- | --- | --- |
+| `deployment` (default) | `--soak` | Five cycles with a guarded burn-rate rollback |
+| [`canary`](docs/canary.md) | `--canary` | Argo adjusts replica counts and aborts an unready v3 |
+| [`istio`](docs/istio.md) | `--istio` | Argo adjusts Istio HTTP weights, sends real traffic to v3 and rolls back while the lab verifies mTLS |
 
 The [soak workflow](.github/workflows/soak.yml) starts monitoring and the isolated alert drill. It keeps the same ten clients and the same ClusterIP for **600 seconds at a target of 5,000 requests/s**. It starts the measurement after all v1 endpoints are ready and all ten clients have made their first request. The regular rollout check still covers cold start.
 
@@ -159,7 +175,7 @@ The node sampler recorded 61 observations. Mean CPU usage was 1.245 cores and th
 
 ### Run and replay
 
-For the Deployment scenario, keep the default choice when you select **Run workflow** in [Actions → Kubernetes soak test](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml). Changes to the runner, workload, monitoring stack or workflow on `soak/**` branches also trigger this test. The same paths on `canary/**` trigger the [Argo scenario](docs/canary.md#reproduce). For a local Deployment run, use `bash scripts/rollout.sh --soak` on a Linux host sharing a monotonic clock with the kind node.
+For the Deployment scenario, keep the default choice when you select **Run workflow** in [Actions → Kubernetes soak test](https://github.com/m1stica1/kubernetes-rollout-lab/actions/workflows/soak.yml). Changes to the runner, workload, monitoring stack or workflow on `soak/**` branches also trigger this test. The same paths on `canary/**` trigger the [Argo scenario](docs/canary.md#reproduce). On `istio/**` they trigger the [mesh scenario](docs/istio.md#how-to-run). For a local Deployment run, use `bash scripts/rollout.sh --soak` on a Linux host sharing a monotonic clock with the kind node.
 
 GitHub retains four artifacts for 14 days. `soak-results` contains the summary, one-second counts, measurement start, [automatic rollback evidence](docs/automatic-rollback.md#reproduce) and rollout log. When the node exposes a private cgroup v2 namespace, `resources.csv` includes ten-second CPU averages, memory including cache and connection tracking counts for the whole node, including the control plane and clients. The three `soak-clients-*` archives hold all ten raw request logs. Unpack all four into the same empty directory and replay at the tested commit.
 
@@ -194,7 +210,7 @@ bash scripts/rollout.sh
 
 The runner creates a uniquely named [single-node cluster](manifests/kind.yaml), uses a dedicated kubeconfig and loads three locally built images. The API binds to loopback. The app is accessible inside the cluster through a ClusterIP Service. No cloud account or external load balancer is required.
 
-The standard run expects a v3 progress-deadline error. The Deployment soak uses the burn alert. The canary soak uses Argo AnalysisRuns. Look for the final `PASS` line and exit code `0`. By default the runner removes its cluster, image tags and temporary kubeconfig at exit.
+The standard run expects a v3 progress-deadline error. The Deployment soak uses the burn alert. The canary and mesh soaks use Argo AnalysisRuns. Look for the final `PASS` line and exit code `0`. By default the runner removes its cluster, image tags and temporary kubeconfig at exit.
 
 The runner saves a summary and the request stream in `artifacts/<cluster-name>/`. To choose a new output directory, set `LOAD_DIR` before running the script. To replay a downloaded artifact, use the code at the tested commit and unpack the files into the repository root.
 
@@ -275,7 +291,7 @@ The runner required the exact v3 response `{"version":"v3","status":"unhealthy"}
 ## Scope and limitations
 
 - The test measures ten clients and one ClusterIP Service on a single-node kind cluster. An outage between requests could go undetected. The 12-request spot checks remain independent assertions at specific points in the rollout.
-- CI verifies the kind and kubectl binaries by SHA-256 and pins the Kubernetes node image by digest. The lab builds the application images locally with unique tags. Application and client containers run as non-root with read-only root filesystems, dropped capabilities, explicit resource limits and automatic service account token mounting disabled. The optional Argo controller uses the upstream cluster permissions in the temporary cluster.
+- CI verifies the kind and kubectl binaries by SHA-256 and pins the Kubernetes node image by digest. The lab builds the application images locally with unique tags. Application and client containers run as non-root with read-only root filesystems, dropped capabilities, explicit resource limits and automatic service account token mounting disabled. The optional Argo and Istio components use their upstream permissions inside the temporary cluster. Istio injects its own token volume and proxy into selected workloads.
 - This is a learning project. In a declarative deployment, reconcile the rollback with the desired state in source control.
 
 [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment) · [Readiness probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) · [kind quick start](https://kind.sigs.k8s.io/docs/user/quick-start/)
